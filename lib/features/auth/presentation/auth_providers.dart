@@ -8,6 +8,7 @@ import '../domain/auth_repository.dart';
 enum AuthStatus {
   unauthenticated,
   authenticated,
+  sessionExpired,
 }
 
 final secureTokenStorageProvider = Provider<SecureTokenStorage>((ref) {
@@ -48,6 +49,10 @@ class AuthController extends AsyncNotifier<AuthStatus> {
       await ref.read(authRepositoryProvider).logout();
       return AuthStatus.unauthenticated;
     });
+  }
+
+  void markSessionExpired() {
+    state = const AsyncData(AuthStatus.sessionExpired);
   }
 }
 
