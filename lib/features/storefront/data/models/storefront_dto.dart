@@ -1,11 +1,13 @@
 import '../../../../core/constants/riot_constants.dart';
 
 int? _extractVpCost(Object? rawCostMap) {
-  if (rawCostMap is! Map<String, dynamic>) {
+  if (rawCostMap is! Map) {
     return null;
   }
   for (final entry in rawCostMap.entries) {
-    if (entry.key.toLowerCase() == RiotConstants.valorantPointsCurrencyId) {
+    final key = entry.key;
+    if (key is String &&
+        key.toLowerCase() == RiotConstants.valorantPointsCurrencyId) {
       final value = entry.value;
       if (value is num) {
         final cost = value.toInt();
@@ -16,7 +18,7 @@ int? _extractVpCost(Object? rawCostMap) {
   return null;
 }
 
-String? _extractOfferItemUuid(Map<String, dynamic> offer) {
+String? _extractRewardItemUuid(Map<String, dynamic> offer) {
   final rewards = offer['Rewards'];
   if (rewards is List && rewards.isNotEmpty) {
     final firstReward = rewards.first;
@@ -26,6 +28,14 @@ String? _extractOfferItemUuid(Map<String, dynamic> offer) {
         return candidate.trim();
       }
     }
+  }
+  return null;
+}
+
+String? _extractOfferItemUuid(Map<String, dynamic> offer) {
+  final rewardItemId = _extractRewardItemUuid(offer);
+  if (rewardItemId != null) {
+    return rewardItemId;
   }
 
   final fallbackOfferId = offer['OfferID'];
@@ -41,12 +51,14 @@ class BonusStoreOfferDto {
     this.priceVp,
     this.discountedPriceVp,
     this.discountPercent,
+    this.isSeen = false,
   });
 
   final String uuid;
   final int? priceVp;
   final int? discountedPriceVp;
   final int? discountPercent;
+  final bool isSeen;
 }
 
 class BonusStoreDto {
@@ -96,6 +108,7 @@ class BonusStoreDto {
       final discountedPriceVp = _extractVpCost(entry['DiscountCosts']);
       final rawDiscount = entry['DiscountPercent'];
       final discountPercent = rawDiscount is num ? rawDiscount.toInt() : null;
+      final isSeen = entry['IsSeen'] == true;
 
       uuids.add(itemId);
       details.add(
@@ -107,6 +120,7 @@ class BonusStoreDto {
               discountPercent != null && discountPercent > 0
                   ? discountPercent
                   : null,
+          isSeen: isSeen,
         ),
       );
     }
@@ -163,10 +177,17 @@ class StorefrontDto {
         if (rawOffer is! Map<String, dynamic>) {
           continue;
         }
-        final itemId = _extractOfferItemUuid(rawOffer);
         final cost = _extractVpCost(rawOffer['Cost']);
-        if (itemId != null && cost != null) {
-          dailyPrices[itemId.toLowerCase()] = cost;
+        if (cost == null) {
+          continue;
+        }
+        final rewardItemId = _extractRewardItemUuid(rawOffer);
+        if (rewardItemId != null) {
+          dailyPrices[rewardItemId.toLowerCase()] = cost;
+        }
+        final offerId = rawOffer['OfferID'];
+        if (offerId is String && offerId.trim().isNotEmpty) {
+          dailyPrices[offerId.trim().toLowerCase()] = cost;
         }
       }
     }

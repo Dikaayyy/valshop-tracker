@@ -58,6 +58,7 @@ class StoreSkinItem {
     this.discountedPriceVp,
     this.discountPercent,
     this.tier,
+    this.isSeen = true,
   });
 
   final String uuid;
@@ -67,6 +68,7 @@ class StoreSkinItem {
   final int? discountedPriceVp;
   final int? discountPercent;
   final SkinTierInfo? tier;
+  final bool isSeen;
 }
 
 class NightMarket {

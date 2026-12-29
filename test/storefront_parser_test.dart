@@ -807,6 +807,427 @@ void main() {
         expect(await storage.readAccessToken(), isNull);
       },
     );
+
+    test(
+      'parses Daily Store and Night Market prices with Rewards/OfferID matching and handles missing prices safely',
+      () async {
+        final dtoWithPrices = StorefrontDto.fromJson(<String, dynamic>{
+          'SkinsPanelLayout': <String, dynamic>{
+            'SingleItemOffers': <String>[
+              'DAILY-REWARD-ID',
+              'DAILY-OFFER-ID',
+              'DAILY-NO-PRICE',
+              'DAILY-OTHER-CURRENCY',
+            ],
+            'SingleItemStoreOffers': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'OfferID': 'different-offer-id',
+                'Rewards': <Map<String, dynamic>>[
+                  <String, dynamic>{'ItemID': 'daily-reward-id'},
+                ],
+                'Cost': <String, dynamic>{
+                  RiotConstants.valorantPointsCurrencyId.toUpperCase(): 2175,
+                },
+              },
+              <String, dynamic>{
+                'OfferID': 'daily-offer-id',
+                'Cost': <String, dynamic>{
+                  RiotConstants.valorantPointsCurrencyId: 1775,
+                },
+              },
+              <String, dynamic>{
+                'OfferID': 'daily-other-currency',
+                'Cost': <String, dynamic>{
+                  'e59aa87c-4cbf-517a-5983-6e81511be9b7': 10,
+                },
+              },
+            ],
+            'SingleItemOffersRemainingDurationInSeconds': 7200,
+          },
+          'BonusStore': <String, dynamic>{
+            'BonusStoreRemainingDurationInSeconds': 86400,
+            'BonusStoreOffers': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'Offer': <String, dynamic>{
+                  'OfferID': 'nm-offer-1',
+                  'Cost': <String, dynamic>{
+                    RiotConstants.valorantPointsCurrencyId.toUpperCase(): 1775,
+                  },
+                  'Rewards': <Map<String, dynamic>>[
+                    <String, dynamic>{'ItemID': 'NM-SKIN-1'},
+                  ],
+                },
+                'DiscountCosts': <String, dynamic>{
+                  RiotConstants.valorantPointsCurrencyId: 1065,
+                },
+                'DiscountPercent': 40,
+              },
+              <String, dynamic>{
+                'Offer': <String, dynamic>{
+                  'OfferID': 'nm-skin-no-price',
+                },
+              },
+            ],
+          },
+        });
+
+        expect(dtoWithPrices.dailyOfferPricesVp['daily-reward-id'], 2175);
+        expect(dtoWithPrices.dailyOfferPricesVp['daily-offer-id'], 1775);
+        expect(dtoWithPrices.dailyOfferPricesVp['daily-no-price'], isNull);
+        expect(
+          dtoWithPrices.dailyOfferPricesVp['daily-other-currency'],
+          isNull,
+        );
+
+        final nmOffers = dtoWithPrices.bonusStore!.offerDetails;
+        expect(nmOffers, hasLength(2));
+        expect(nmOffers[0].priceVp, 1775);
+        expect(nmOffers[0].discountedPriceVp, 1065);
+        expect(nmOffers[0].discountPercent, 40);
+        expect(nmOffers[1].priceVp, isNull);
+        expect(nmOffers[1].discountedPriceVp, isNull);
+        expect(nmOffers[1].discountPercent, isNull);
+
+        // Storefront without SingleItemStoreOffers or Night Market price fields.
+        final dtoWithoutPrices = StorefrontDto.fromJson(<String, dynamic>{
+          'SkinsPanelLayout': <String, dynamic>{
+            'SingleItemOffers': <String>['u1', 'u2', 'u3', 'u4'],
+            'SingleItemOffersRemainingDurationInSeconds': 3600,
+          },
+          'BonusStore': <String, dynamic>{
+            'BonusStoreRemainingDurationInSeconds': 1000,
+            'BonusStoreOffers': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'Offer': <String, dynamic>{
+                  'OfferID': 'nm-no-cost',
+                  'Cost': null,
+                },
+                'DiscountCosts': null,
+                'DiscountPercent': null,
+              },
+            ],
+          },
+        });
+
+        expect(dtoWithoutPrices.dailyOfferPricesVp, isEmpty);
+        expect(dtoWithoutPrices.bonusStore!.offerDetails.single.priceVp, isNull);
+        expect(
+          dtoWithoutPrices.bonusStore!.offerDetails.single.discountedPriceVp,
+          isNull,
+        );
+        expect(
+          dtoWithoutPrices.bonusStore!.offerDetails.single.discountPercent,
+          isNull,
+        );
+      },
+    );
+
+    testWidgets(
+      'renders strikethrough original price, discount price, discount percent, and hides missing prices at 360dp without overflow',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 640);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final storage = _InMemorySecureTokenStorage();
+        await storage.writeAccessToken('DUMMY_TOKEN');
+
+        final fakeStorefront = Storefront(
+          dailyOffers: const <StoreSkinItem>[
+            StoreSkinItem(
+              uuid: 'd1',
+              displayName: 'Protocol 781-A Phantom Very Long Skin Name',
+              priceVp: 2475,
+            ),
+            StoreSkinItem(
+              uuid: 'd2',
+              displayName: 'Skin Tanpa Harga',
+            ),
+          ],
+          dailyRemainingDurationInSeconds: 3600,
+          fetchedAt: DateTime.now(),
+          nightMarket: const NightMarket(
+            offers: <StoreSkinItem>[
+              StoreSkinItem(
+                uuid: 'n1',
+                displayName: 'Spectrum Waveform Knife Extended Name',
+                priceVp: 5350,
+                discountedPriceVp: 3210,
+                discountPercent: 40,
+              ),
+              StoreSkinItem(
+                uuid: 'n2',
+                displayName: 'Night Market Tanpa Harga',
+              ),
+            ],
+            remainingDurationInSeconds: 86400,
+          ),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            retry: (_, _) => null,
+            overrides: [
+              secureTokenStorageProvider.overrideWithValue(storage),
+              storefrontRepositoryProvider.overrideWithValue(
+                _FakeStorefrontRepository(() async => fakeStorefront),
+              ),
+            ],
+            child: const MaterialApp(home: AuthGate()),
+          ),
+        );
+
+        await tester.pump();
+        await tester.pump();
+
+        // Daily Store: 1 card with price, 1 card without price.
+        expect(find.text('2,475'), findsOneWidget);
+
+        // Night Market: original price struck through, discounted price, and discount badge.
+        final originalPriceWidget = tester.widget<Text>(find.text('5,350'));
+        expect(
+          originalPriceWidget.style?.decoration,
+          TextDecoration.lineThrough,
+        );
+        expect(find.text('3,210'), findsOneWidget);
+        expect(find.text('-40%'), findsOneWidget);
+
+        // Only 2 cards have prices (1 Daily + 1 Night Market), so only 2 VP icons rendered.
+        expect(find.byType(ValorantPointsIcon), findsNWidgets(2));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    test(
+      'parses Night Market IsSeen true, false, missing, and null accurately',
+      () {
+        final dto = StorefrontDto.fromJson(<String, dynamic>{
+          'SkinsPanelLayout': <String, dynamic>{
+            'SingleItemOffers': <String>['daily-1'],
+            'SingleItemOffersRemainingDurationInSeconds': 3600,
+          },
+          'BonusStore': <String, dynamic>{
+            'BonusStoreRemainingDurationInSeconds': 86400,
+            'BonusStoreOffers': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'Offer': <String, dynamic>{
+                  'OfferID': 'nm-seen-true',
+                },
+                'IsSeen': true,
+              },
+              <String, dynamic>{
+                'Offer': <String, dynamic>{
+                  'OfferID': 'nm-seen-false',
+                },
+                'IsSeen': false,
+              },
+              <String, dynamic>{
+                'Offer': <String, dynamic>{
+                  'OfferID': 'nm-seen-missing',
+                },
+              },
+              <String, dynamic>{
+                'Offer': <String, dynamic>{
+                  'OfferID': 'nm-seen-null',
+                },
+                'IsSeen': null,
+              },
+            ],
+          },
+        });
+
+        final details = dto.bonusStore!.offerDetails;
+        expect(details, hasLength(4));
+        expect(details[0].uuid, 'nm-seen-true');
+        expect(details[0].isSeen, isTrue);
+        expect(details[1].uuid, 'nm-seen-false');
+        expect(details[1].isSeen, isFalse);
+        expect(details[2].uuid, 'nm-seen-missing');
+        expect(details[2].isSeen, isFalse);
+        expect(details[3].uuid, 'nm-seen-null');
+        expect(details[3].isSeen, isFalse);
+      },
+    );
+
+    testWidgets(
+      'Night Market closed cards hide skin info until Tampilkan semua is confirmed locally without network requests',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 640);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final storage = _InMemorySecureTokenStorage();
+        await storage.writeAccessToken('DUMMY_TOKEN');
+
+        var fetchCount = 0;
+        final fakeStorefront = Storefront(
+          dailyOffers: const <StoreSkinItem>[
+            StoreSkinItem(
+              uuid: 'd1',
+              displayName: 'Prime Vandal',
+              priceVp: 1775,
+            ),
+          ],
+          dailyRemainingDurationInSeconds: 3600,
+          fetchedAt: DateTime.now(),
+          nightMarket: const NightMarket(
+            offers: <StoreSkinItem>[
+              StoreSkinItem(
+                uuid: 'n1',
+                displayName: 'Visible Oni Phantom',
+                priceVp: 1775,
+                discountedPriceVp: 1243,
+                discountPercent: 30,
+                isSeen: true,
+              ),
+              StoreSkinItem(
+                uuid: 'n2',
+                displayName: 'Hidden Reaver Vandal',
+                displayIcon: 'https://media.valorant-api.com/hidden.png',
+                priceVp: 1775,
+                discountedPriceVp: 994,
+                discountPercent: 44,
+                isSeen: false,
+              ),
+              StoreSkinItem(
+                uuid: 'n3',
+                displayName: 'Hidden Ion Operator',
+                priceVp: 1775,
+                discountedPriceVp: 1065,
+                discountPercent: 40,
+                isSeen: false,
+              ),
+            ],
+            remainingDurationInSeconds: 86400,
+          ),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            retry: (_, _) => null,
+            overrides: [
+              secureTokenStorageProvider.overrideWithValue(storage),
+              storefrontRepositoryProvider.overrideWithValue(
+                _FakeStorefrontRepository(() async {
+                  fetchCount++;
+                  return fakeStorefront;
+                }),
+              ),
+            ],
+            child: const MaterialApp(home: AuthGate()),
+          ),
+        );
+
+        await tester.pump();
+        await tester.pump();
+
+        expect(fetchCount, 1);
+
+        // Daily Store unaffected.
+        expect(find.text('Prime Vandal'), findsOneWidget);
+
+        // Seen card displays normally.
+        expect(find.text('Visible Oni Phantom'), findsOneWidget);
+        expect(find.text('1,243'), findsOneWidget);
+        expect(find.text('-30%'), findsOneWidget);
+
+        // Unseen cards are closed: hide name, price, discount, and image.
+        expect(find.text('Belum dibuka di game'), findsNWidgets(2));
+        expect(find.text('Hidden Reaver Vandal'), findsNothing);
+        expect(find.text('Hidden Ion Operator'), findsNothing);
+        expect(find.text('994'), findsNothing);
+        expect(find.text('-44%'), findsNothing);
+        expect(find.text('1,065'), findsNothing);
+        expect(find.text('-40%'), findsNothing);
+        expect(find.byType(Image), findsNothing);
+
+        // Tampilkan semua button is visible; tapping opens confirmation dialog.
+        expect(find.text('Tampilkan semua'), findsOneWidget);
+        await tester.ensureVisible(find.text('Tampilkan semua'));
+        await tester.tap(find.text('Tampilkan semua'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('TAMPILKAN SEMUA?'), findsOneWidget);
+        expect(find.text('BATAL'), findsOneWidget);
+        expect(find.text('TAMPILKAN'), findsOneWidget);
+
+        // Cancel keeps cards hidden and sends 0 requests.
+        await tester.tap(find.text('BATAL'));
+        await tester.pumpAndSettle();
+        expect(find.text('Belum dibuka di game'), findsNWidgets(2));
+        expect(find.text('Hidden Reaver Vandal'), findsNothing);
+        expect(fetchCount, 1);
+
+        // Confirm reveals all cards locally without sending any request.
+        await tester.tap(find.text('Tampilkan semua'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('TAMPILKAN'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Belum dibuka di game'), findsNothing);
+        expect(find.text('Tampilkan semua'), findsNothing);
+        expect(find.text('Hidden Reaver Vandal'), findsOneWidget);
+        expect(find.text('Hidden Ion Operator'), findsOneWidget);
+        expect(find.text('994'), findsOneWidget);
+        expect(find.text('-44%'), findsOneWidget);
+        expect(find.text('1,065'), findsOneWidget);
+        expect(find.text('-40%'), findsOneWidget);
+        expect(fetchCount, 1);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'hides Tampilkan semua button when all Night Market cards are already IsSeen true',
+      (tester) async {
+        final storage = _InMemorySecureTokenStorage();
+        await storage.writeAccessToken('DUMMY_TOKEN');
+
+        final fakeStorefront = Storefront(
+          dailyOffers: const <StoreSkinItem>[
+            StoreSkinItem(uuid: 'd1', displayName: 'Prime Vandal'),
+          ],
+          dailyRemainingDurationInSeconds: 3600,
+          fetchedAt: DateTime.now(),
+          nightMarket: const NightMarket(
+            offers: <StoreSkinItem>[
+              StoreSkinItem(
+                uuid: 'n1',
+                displayName: 'Visible Oni Phantom',
+                isSeen: true,
+              ),
+            ],
+            remainingDurationInSeconds: 86400,
+          ),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            retry: (_, _) => null,
+            overrides: [
+              secureTokenStorageProvider.overrideWithValue(storage),
+              storefrontRepositoryProvider.overrideWithValue(
+                _FakeStorefrontRepository(() async => fakeStorefront),
+              ),
+            ],
+            child: const MaterialApp(home: AuthGate()),
+          ),
+        );
+
+        await tester.pump();
+        await tester.pump();
+
+        expect(find.text('Visible Oni Phantom'), findsOneWidget);
+        expect(find.text('Belum dibuka di game'), findsNothing);
+        expect(find.text('Tampilkan semua'), findsNothing);
+      },
+    );
   });
 }
 

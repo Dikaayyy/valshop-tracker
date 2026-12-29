@@ -202,11 +202,19 @@ class StorefrontRepositoryImpl implements StorefrontRepository {
                         priceVp: detail.priceVp,
                         discountedPriceVp: detail.discountedPriceVp,
                         discountPercent: detail.discountPercent,
+                        isSeen: detail.isSeen,
                       ),
                     )
                     .toList(growable: false)
                 : bonusStore.offerUuids
-                    .map((uuid) => _resolveSkin(uuid, catalog, tierMap: tierMap))
+                    .map(
+                      (uuid) => _resolveSkin(
+                        uuid,
+                        catalog,
+                        tierMap: tierMap,
+                        isSeen: false,
+                      ),
+                    )
                     .toList(growable: false),
             remainingDurationInSeconds: bonusStore.remainingDurationInSeconds,
           );
@@ -226,6 +234,7 @@ class StorefrontRepositoryImpl implements StorefrontRepository {
     int? priceVp,
     int? discountedPriceVp,
     int? discountPercent,
+    bool isSeen = true,
   }) {
     final key = uuid.toLowerCase();
     final matched = catalog[key];
@@ -238,6 +247,7 @@ class StorefrontRepositoryImpl implements StorefrontRepository {
         discountedPriceVp: discountedPriceVp,
         discountPercent: discountPercent,
         tier: tier,
+        isSeen: isSeen,
       );
     }
 
@@ -249,6 +259,7 @@ class StorefrontRepositoryImpl implements StorefrontRepository {
       discountedPriceVp: discountedPriceVp,
       discountPercent: discountPercent,
       tier: tier,
+      isSeen: isSeen,
     );
   }
 

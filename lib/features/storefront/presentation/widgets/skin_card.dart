@@ -235,19 +235,26 @@ class NightMarketCard extends StatelessWidget {
   const NightMarketCard({
     required this.item,
     this.slotNumber,
+    this.forceReveal = false,
     super.key,
   });
 
   final StoreSkinItem item;
   final int? slotNumber;
+  final bool forceReveal;
 
   @override
   Widget build(BuildContext context) {
-    final tier = item.tier;
-    final accent = _parseTierColor(tier?.highlightColorHex);
     final slotLabel = slotNumber != null
         ? 'NM ${slotNumber.toString().padLeft(2, '0')}'
         : 'NM';
+
+    if (!item.isSeen && !forceReveal) {
+      return _ClosedNightMarketCard(slotLabel: slotLabel);
+    }
+
+    final tier = item.tier;
+    final accent = _parseTierColor(tier?.highlightColorHex);
     final discount = item.discountPercent;
     final originalVp = item.priceVp;
     final discountedVp = item.discountedPriceVp ?? originalVp;
@@ -427,6 +434,107 @@ class NightMarketCard extends StatelessWidget {
             right: 0,
             bottom: 0,
             child: Container(height: 3, color: accent),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ClosedNightMarketCard extends StatelessWidget {
+  const _ClosedNightMarketCard({required this.slotLabel});
+
+  final String slotLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRect(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  ValorantColors.navy,
+                  ValorantColors.voidBg,
+                ],
+              ),
+              border: Border.fromBorderSide(
+                BorderSide(color: ValorantColors.hairline),
+              ),
+            ),
+          ),
+          Positioned.fill(
+            child: Padding(
+              padding: const EdgeInsets.all(6),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.08),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 12,
+            top: 12,
+            child: Text(
+              slotLabel,
+              style: const TextStyle(
+                color: ValorantColors.muted,
+                fontFamily: 'monospace',
+                fontSize: 9,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 1.2,
+              ),
+            ),
+          ),
+          const Positioned(
+            top: 12,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: _DiamondStar(size: 10, color: ValorantColors.muted),
+            ),
+          ),
+          const Center(
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 14),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.lock_outline,
+                    size: 28,
+                    color: ValorantColors.muted,
+                  ),
+                  SizedBox(height: 10),
+                  Text(
+                    'Belum dibuka di game',
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: ValorantColors.muted,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.4,
+                      height: 1.25,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: Container(height: 3, color: ValorantColors.hairline),
           ),
         ],
       ),
