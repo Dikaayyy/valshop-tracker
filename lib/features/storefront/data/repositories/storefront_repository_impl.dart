@@ -13,6 +13,13 @@ import '../datasources/valorant_api_data_source.dart';
 import '../models/skin_level_dto.dart';
 import '../models/storefront_dto.dart';
 
+class _StagedException implements Exception {
+  const _StagedException(this.stage, this.cause);
+
+  final StorefrontFailureStage stage;
+  final Object cause;
+}
+
 class StorefrontRepositoryImpl implements StorefrontRepository {
   StorefrontRepositoryImpl({
     required this._secureStorage,
@@ -22,6 +29,8 @@ class StorefrontRepositoryImpl implements StorefrontRepository {
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
 
+  static final RegExp _safeErrorCodePattern = RegExp(r'^[A-Za-z0-9_.-]{1,64}$');
+
   final SecureTokenStorage _secureStorage;
   final SessionWiper _sessionWiper;
   final RiotStoreRemoteDataSource _riotRemoteDataSource;
@@ -30,7 +39,11 @@ class StorefrontRepositoryImpl implements StorefrontRepository {
 
   @override
   Future<Storefront> fetchStorefront() async {
+    final startEpoch = _sessionWiper.wipeEpoch;
     final accessToken = await _secureStorage.readAccessToken();
+    if (_sessionWiper.wipeEpoch != startEpoch) {
+      throw const RequestCancelledFailure();
+    }
     if (accessToken == null || accessToken.trim().isEmpty) {
       await _sessionWiper.wipeSession();
       throw const SessionExpiredFailure();
@@ -38,46 +51,119 @@ class StorefrontRepositoryImpl implements StorefrontRepository {
 
     try {
       final initialResults = await Future.wait<String>(<Future<String>>[
-        _riotRemoteDataSource.fetchEntitlementsToken(accessToken),
-        _riotRemoteDataSource.fetchPuuid(accessToken),
-        _valorantApiDataSource.fetchRiotClientVersion(),
+        _runStage(
+          StorefrontFailureStage.entitlements,
+          () => _riotRemoteDataSource.fetchEntitlementsToken(accessToken),
+        ),
+        _runStage(
+          StorefrontFailureStage.userinfo,
+          () => _riotRemoteDataSource.fetchPuuid(accessToken),
+        ),
+        _runStage(
+          StorefrontFailureStage.version,
+          _valorantApiDataSource.fetchRiotClientVersion,
+        ),
       ]);
 
       final entitlementsToken = initialResults[0];
       final puuid = initialResults[1];
       final riotClientVersion = initialResults[2];
 
+      if (!await _isFetchStillValid(startEpoch, accessToken)) {
+        throw const RequestCancelledFailure();
+      }
+      if (_sessionWiper.wipeEpoch != startEpoch) {
+        throw const RequestCancelledFailure();
+      }
+
       await Future.wait<void>(<Future<void>>[
         _secureStorage.writeEntitlementsToken(entitlementsToken),
         _secureStorage.writePuuid(puuid),
       ]);
 
-      final storefrontDto = await _riotRemoteDataSource.fetchStorefront(
-        puuid: puuid,
-        accessToken: accessToken,
-        entitlementsToken: entitlementsToken,
-        riotClientVersion: riotClientVersion,
+      if (!await _isFetchStillValid(startEpoch, accessToken)) {
+        throw const RequestCancelledFailure();
+      }
+
+      final storefrontDto = await _runStage(
+        StorefrontFailureStage.storefront,
+        () => _riotRemoteDataSource.fetchStorefront(
+          puuid: puuid,
+          accessToken: accessToken,
+          entitlementsToken: entitlementsToken,
+          riotClientVersion: riotClientVersion,
+        ),
       );
       final fetchedAt = _clock();
 
-      final catalog = await _valorantApiDataSource.getSkinCatalog(
-        riotClientVersion,
+      if (!await _isFetchStillValid(startEpoch, accessToken)) {
+        throw const RequestCancelledFailure();
+      }
+
+      final catalog = await _runStage(
+        StorefrontFailureStage.catalog,
+        () => _valorantApiDataSource.getSkinCatalog(riotClientVersion),
       );
+
+      if (!await _isFetchStillValid(startEpoch, accessToken)) {
+        throw const RequestCancelledFailure();
+      }
 
       return _mapToEntity(
         dto: storefrontDto,
         catalog: catalog,
         fetchedAt: fetchedAt,
       );
-    } on DioException catch (error) {
-      throw await _handleDioException(error);
-    } on FormatException {
-      throw const DataParsingFailure();
+    } on _StagedException catch (staged) {
+      if (!await _isFetchStillValid(startEpoch, accessToken)) {
+        throw const RequestCancelledFailure();
+      }
+      final cause = staged.cause;
+      if (cause is DioException) {
+        throw await _handleDioException(
+          cause,
+          stage: staged.stage,
+          startEpoch: startEpoch,
+          accessToken: accessToken,
+        );
+      }
+      if (cause is FormatException) {
+        throw DataParsingFailure('Gagal memproses data toko.', staged.stage);
+      }
+      if (cause is AppFailure) {
+        throw cause;
+      }
+      throw UnexpectedFailure('Terjadi kesalahan tak terduga.', staged.stage);
     } on AppFailure {
       rethrow;
     } on Object {
       throw const UnexpectedFailure();
     }
+  }
+
+  Future<T> _runStage<T>(
+    StorefrontFailureStage stage,
+    Future<T> Function() action,
+  ) async {
+    try {
+      return await action();
+    } on Object catch (error) {
+      throw _StagedException(stage, error);
+    }
+  }
+
+  Future<bool> _isFetchStillValid(
+    int startEpoch,
+    String startedAccessToken,
+  ) async {
+    if (_sessionWiper.wipeEpoch != startEpoch) {
+      return false;
+    }
+    final currentToken = await _secureStorage.readAccessToken();
+    if (_sessionWiper.wipeEpoch != startEpoch) {
+      return false;
+    }
+    return currentToken != null && currentToken == startedAccessToken;
   }
 
   Storefront _mapToEntity({
@@ -126,10 +212,26 @@ class StorefrontRepositoryImpl implements StorefrontRepository {
     );
   }
 
-  Future<AppFailure> _handleDioException(DioException error) async {
-    if (_shouldWipeSession(error)) {
+  Future<AppFailure> _handleDioException(
+    DioException error, {
+    required StorefrontFailureStage stage,
+    required int startEpoch,
+    required String accessToken,
+  }) async {
+    final statusCode = error.response?.statusCode;
+    final errorCode = _extractSafeErrorCode(error.response?.data);
+
+    if (_shouldWipeSession(error, errorCode: errorCode)) {
+      if (!await _isFetchStillValid(startEpoch, accessToken)) {
+        return const RequestCancelledFailure();
+      }
       await _sessionWiper.wipeSession();
-      return const SessionExpiredFailure();
+      return SessionExpiredFailure(
+        'Sesi berakhir. Silakan login ulang.',
+        stage,
+        statusCode,
+        errorCode,
+      );
     }
 
     switch (error.type) {
@@ -138,25 +240,42 @@ class StorefrontRepositoryImpl implements StorefrontRepository {
       case DioExceptionType.receiveTimeout:
       case DioExceptionType.transformTimeout:
       case DioExceptionType.connectionError:
-        return const NetworkFailure();
+        return NetworkFailure(
+          'Gangguan jaringan. Periksa koneksi internet Anda.',
+          stage,
+        );
       case DioExceptionType.badCertificate:
-        return const NetworkFailure('Koneksi aman gagal diverifikasi.');
+        return NetworkFailure(
+          'Koneksi aman gagal diverifikasi.',
+          stage,
+        );
       case DioExceptionType.badResponse:
-        final statusCode = error.response?.statusCode;
         if (statusCode != null && statusCode >= 500) {
-          return ServerFailure(statusCode: statusCode);
+          return ServerFailure(
+            stage: stage,
+            statusCode: statusCode,
+            errorCode: errorCode,
+          );
         }
         return ServerFailure(
+          stage: stage,
           statusCode: statusCode,
+          errorCode: errorCode,
           message: 'Permintaan gagal diproses. Coba lagi.',
         );
       case DioExceptionType.cancel:
       case DioExceptionType.unknown:
-        return const NetworkFailure();
+        return NetworkFailure(
+          'Gangguan jaringan. Periksa koneksi internet Anda.',
+          stage,
+        );
     }
   }
 
-  bool _shouldWipeSession(DioException error) {
+  bool _shouldWipeSession(
+    DioException error, {
+    required String? errorCode,
+  }) {
     final statusCode = error.response?.statusCode;
     if (statusCode == null) {
       return false;
@@ -172,8 +291,7 @@ class StorefrontRepositoryImpl implements StorefrontRepository {
     }
 
     if (statusCode == 400 && host == RiotConstants.pdHost) {
-      return _extractErrorCode(error.response?.data) ==
-          RiotConstants.badClaimsErrorCode;
+      return errorCode == RiotConstants.badClaimsErrorCode;
     }
 
     return false;
@@ -188,22 +306,28 @@ class StorefrontRepositoryImpl implements StorefrontRepository {
     return false;
   }
 
-  String? _extractErrorCode(Object? responseData) {
+  String? _extractSafeErrorCode(Object? responseData) {
+    Object? rawCode;
     if (responseData is Map) {
-      final code = responseData['errorCode'];
-      return code is String ? code : null;
-    }
-    if (responseData is String) {
+      rawCode = responseData['errorCode'];
+    } else if (responseData is String) {
       try {
         final decoded = jsonDecode(responseData);
         if (decoded is Map) {
-          final code = decoded['errorCode'];
-          return code is String ? code : null;
+          rawCode = decoded['errorCode'];
         }
       } on FormatException {
         return null;
       }
     }
-    return null;
+
+    if (rawCode is! String) {
+      return null;
+    }
+    final trimmed = rawCode.trim();
+    if (!_safeErrorCodePattern.hasMatch(trimmed)) {
+      return null;
+    }
+    return trimmed;
   }
 }

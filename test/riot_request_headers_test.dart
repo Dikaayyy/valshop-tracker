@@ -50,6 +50,8 @@ ResponseBody _jsonResponse(Map<String, dynamic> body, {int statusCode = 200}) {
 class _FakeSecureTokenStorage implements SecureTokenStorage {
   final Map<String, String> _values = <String, String>{};
   int deleteAllCalls = 0;
+  int writeEntitlementsCalls = 0;
+  int writePuuidCalls = 0;
 
   @override
   Future<void> deleteAll() async {
@@ -71,11 +73,16 @@ class _FakeSecureTokenStorage implements SecureTokenStorage {
       _values['access'] = token;
 
   @override
-  Future<void> writeEntitlementsToken(String token) async =>
-      _values['entitlements'] = token;
+  Future<void> writeEntitlementsToken(String token) async {
+    writeEntitlementsCalls++;
+    _values['entitlements'] = token;
+  }
 
   @override
-  Future<void> writePuuid(String puuid) async => _values['puuid'] = puuid;
+  Future<void> writePuuid(String puuid) async {
+    writePuuidCalls++;
+    _values['puuid'] = puuid;
+  }
 }
 
 void main() {
@@ -586,6 +593,204 @@ void main() {
           env.container.read(authControllerProvider).value,
           AuthStatus.authenticated,
         );
+      },
+    );
+
+    test(
+      'logout mid-fetch prevents stale response from writing entitlements_token/puuid or updating UI',
+      () async {
+        final entitlementsStarted = Completer<void>();
+        final releaseOldRequests = Completer<void>();
+
+        final env = await createWiredContainer(
+          riotHandler: (options) async {
+            final url = options.uri.toString();
+            if (url == RiotConstants.entitlementsUrl) {
+              entitlementsStarted.complete();
+              await releaseOldRequests.future;
+              return _jsonResponse(<String, dynamic>{
+                'entitlements_token': 'STALE_ENTITLEMENTS_TOKEN',
+              });
+            }
+            if (url == RiotConstants.userInfoUrl) {
+              await releaseOldRequests.future;
+              return _jsonResponse(<String, dynamic>{'sub': 'STALE_PUUID'});
+            }
+            return _jsonResponse(<String, dynamic>{
+              'SkinsPanelLayout': <String, dynamic>{
+                'SingleItemOffers': <String>['u1', 'u2', 'u3', 'u4'],
+                'SingleItemOffersRemainingDurationInSeconds': 100,
+              },
+            });
+          },
+          valorantHandler: (options) async {
+            if (options.uri.toString() == RiotConstants.valorantVersionUrl) {
+              await releaseOldRequests.future;
+              return _jsonResponse(<String, dynamic>{
+                'data': <String, dynamic>{'riotClientVersion': 'v1'},
+              });
+            }
+            return _jsonResponse(<String, dynamic>{'data': <Object>[]});
+          },
+        );
+
+        final emittedStates = <AsyncValue<Object?>>[];
+        final sub = env.container.listen(
+          storefrontControllerProvider,
+          (_, next) => emittedStates.add(next),
+          fireImmediately: true,
+        );
+        addTearDown(sub.close);
+
+        await entitlementsStarted.future;
+
+        // User taps Logout while fetch is in flight.
+        await env.container.read(authControllerProvider.notifier).logout();
+
+        // Now stale network responses arrive.
+        releaseOldRequests.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+
+        expect(env.storage.writeEntitlementsCalls, 0);
+        expect(env.storage.writePuuidCalls, 0);
+        expect(await env.storage.readAccessToken(), isNull);
+        expect(await env.storage.readEntitlementsToken(), isNull);
+        expect(await env.storage.readPuuid(), isNull);
+        expect(
+          env.container.read(authControllerProvider).value,
+          AuthStatus.unauthenticated,
+        );
+        expect(emittedStates.any((s) => s.hasValue), isFalse);
+        expect(emittedStates.any((s) => s.hasError), isFalse);
+      },
+    );
+
+    test(
+      'logout and re-login with another account discards previous storefront state',
+      () async {
+        final env = await createWiredContainer(
+          riotHandler: (options) async {
+            final authHeader = options.headers['Authorization'] as String?;
+            final isAccountB = authHeader == 'Bearer DUMMY_TOKEN_B';
+            final url = options.uri.toString();
+
+            if (url == RiotConstants.entitlementsUrl) {
+              return _jsonResponse(<String, dynamic>{
+                'entitlements_token': isAccountB ? 'ENT_B' : 'ENT_A',
+              });
+            }
+            if (url == RiotConstants.userInfoUrl) {
+              return _jsonResponse(<String, dynamic>{
+                'sub': isAccountB ? 'PUUID_B' : 'PUUID_A',
+              });
+            }
+            return _jsonResponse(<String, dynamic>{
+              'SkinsPanelLayout': <String, dynamic>{
+                'SingleItemOffers': <String>[
+                  isAccountB ? 'skin-b' : 'skin-a',
+                ],
+                'SingleItemOffersRemainingDurationInSeconds': 100,
+              },
+            });
+          },
+          valorantHandler: (options) async {
+            if (options.uri.toString() == RiotConstants.valorantVersionUrl) {
+              return _jsonResponse(<String, dynamic>{
+                'data': <String, dynamic>{'riotClientVersion': 'v1'},
+              });
+            }
+            return _jsonResponse(<String, dynamic>{
+              'data': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'uuid': 'skin-a',
+                  'displayName': 'Account A Vandal',
+                  'displayIcon': null,
+                },
+                <String, dynamic>{
+                  'uuid': 'skin-b',
+                  'displayName': 'Account B Phantom',
+                  'displayIcon': null,
+                },
+              ],
+            });
+          },
+        );
+
+        final sub = env.container.listen(
+          storefrontControllerProvider,
+          (_, _) {},
+          fireImmediately: true,
+        );
+
+        final storefrontA =
+            await env.container.read(storefrontControllerProvider.future);
+        expect(storefrontA.dailyOffers.single.displayName, 'Account A Vandal');
+
+        await env.container.read(authControllerProvider.notifier).logout();
+        // Mirrors AuthGate unmounting StorefrontPage on logout -> autoDispose clears state.
+        sub.close();
+        await Future<void>.delayed(Duration.zero);
+
+        expect(
+          env.container.read(storefrontControllerProvider).hasValue,
+          isFalse,
+        );
+        expect(
+          env.container.read(storefrontControllerProvider).hasError,
+          isFalse,
+        );
+
+        await env.container
+            .read(authControllerProvider.notifier)
+            .completeLogin('DUMMY_TOKEN_B');
+
+        final subB = env.container.listen(
+          storefrontControllerProvider,
+          (_, _) {},
+          fireImmediately: true,
+        );
+        addTearDown(subB.close);
+
+        final storefrontB =
+            await env.container.read(storefrontControllerProvider.future);
+        expect(storefrontB.dailyOffers.single.displayName, 'Account B Phantom');
+      },
+    );
+
+    test(
+      'populates safe stage, HTTP statusCode, and sanitized errorCode on failure',
+      () async {
+        final env = await createWiredContainer(
+          riotHandler: (options) async {
+            final url = options.uri.toString();
+            if (url == RiotConstants.entitlementsUrl) {
+              return _jsonResponse(<String, dynamic>{
+                'entitlements_token': 'DUMMY_ENTITLEMENTS_TOKEN',
+              });
+            }
+            if (url == RiotConstants.userInfoUrl) {
+              return _jsonResponse(<String, dynamic>{'sub': 'DUMMY_PUUID'});
+            }
+            return _jsonResponse(
+              <String, dynamic>{'errorCode': 'INVALID_HEADERS'},
+              statusCode: 400,
+            );
+          },
+        );
+
+        Object? caught;
+        try {
+          await env.container.read(storefrontControllerProvider.future);
+        } on Object catch (e) {
+          caught = e;
+        }
+
+        expect(caught, isA<ServerFailure>());
+        final failure = caught! as ServerFailure;
+        expect(failure.failureType, 'ServerFailure');
+        expect(failure.stage, StorefrontFailureStage.storefront);
+        expect(failure.statusCode, 400);
+        expect(failure.errorCode, 'INVALID_HEADERS');
       },
     );
   });

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -42,27 +44,99 @@ final storefrontRepositoryProvider = Provider<StorefrontRepository>((ref) {
 });
 
 class StorefrontController extends AsyncNotifier<Storefront> {
+  int _requestId = 0;
+
   @override
-  Future<Storefront> build() {
-    return _loadStorefront();
+  Future<Storefront> build() async {
+    final requestId = ++_requestId;
+
+    ref.listen<AsyncValue<AuthStatus>>(authControllerProvider, (
+      previous,
+      next,
+    ) {
+      if (next.isLoading) {
+        _requestId++;
+        return;
+      }
+
+      final status = next.value;
+      if (status == AuthStatus.unauthenticated) {
+        _requestId++;
+        if (ref.mounted) {
+          ref.invalidateSelf(asReload: false);
+        }
+      } else if (status == AuthStatus.sessionExpired) {
+        _requestId++;
+      } else if (previous?.value != AuthStatus.authenticated &&
+          status == AuthStatus.authenticated) {
+        if (ref.mounted) {
+          ref.invalidateSelf(asReload: false);
+        }
+      }
+    });
+
+    if (ref.read(authControllerProvider).value != AuthStatus.authenticated) {
+      return Completer<Storefront>().future;
+    }
+
+    try {
+      return await _loadStorefront(requestId);
+    } on RequestCancelledFailure {
+      return Completer<Storefront>().future;
+    }
   }
 
   Future<void> refresh() async {
+    if (ref.read(authControllerProvider).value != AuthStatus.authenticated) {
+      return;
+    }
+
+    final requestId = ++_requestId;
     state = const AsyncLoading();
-    state = await AsyncValue.guard(_loadStorefront);
+    try {
+      final data = await _loadStorefront(requestId);
+      if (!_canEmit(requestId)) {
+        return;
+      }
+      state = AsyncData(data);
+    } on RequestCancelledFailure {
+      return;
+    } catch (error, stackTrace) {
+      if (!_canEmit(requestId)) {
+        return;
+      }
+      state = AsyncError(error, stackTrace);
+    }
   }
 
-  Future<Storefront> _loadStorefront() async {
+  bool _canEmit(int requestId) {
+    if (!ref.mounted || requestId != _requestId) {
+      return false;
+    }
+    return ref.read(authControllerProvider).value == AuthStatus.authenticated;
+  }
+
+  Future<Storefront> _loadStorefront(int requestId) async {
+    final keepAliveLink = ref.keepAlive();
     try {
-      return await ref.read(storefrontRepositoryProvider).fetchStorefront();
+      final result =
+          await ref.read(storefrontRepositoryProvider).fetchStorefront();
+      if (!_canEmit(requestId)) {
+        throw const RequestCancelledFailure();
+      }
+      return result;
     } on SessionExpiredFailure {
-      ref.read(authControllerProvider.notifier).markSessionExpired();
+      if (_canEmit(requestId)) {
+        ref.read(authControllerProvider.notifier).markSessionExpired();
+      }
       rethrow;
+    } finally {
+      keepAliveLink.close();
     }
   }
 }
 
 final storefrontControllerProvider =
-    AsyncNotifierProvider<StorefrontController, Storefront>(
+    AsyncNotifierProvider.autoDispose<StorefrontController, Storefront>(
   StorefrontController.new,
 );

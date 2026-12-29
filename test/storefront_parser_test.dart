@@ -3,16 +3,25 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:valshop_tracker/core/constants/riot_constants.dart';
+import 'package:valshop_tracker/core/error/failures.dart';
 import 'package:valshop_tracker/core/network/dio_factory.dart';
 import 'package:valshop_tracker/core/storage/secure_token_storage.dart';
 import 'package:valshop_tracker/core/storage/session_wiper.dart';
+import 'package:valshop_tracker/features/auth/presentation/auth_providers.dart';
 import 'package:valshop_tracker/features/storefront/data/datasources/riot_store_remote_data_source.dart';
 import 'package:valshop_tracker/features/storefront/data/datasources/valorant_api_data_source.dart';
 import 'package:valshop_tracker/features/storefront/data/models/storefront_dto.dart';
 import 'package:valshop_tracker/features/storefront/data/repositories/storefront_repository_impl.dart';
 import 'package:valshop_tracker/features/storefront/domain/entities/storefront.dart';
+import 'package:valshop_tracker/features/storefront/domain/repositories/storefront_repository.dart';
+import 'package:valshop_tracker/features/storefront/presentation/storefront_page.dart';
+import 'package:valshop_tracker/features/storefront/presentation/storefront_providers.dart';
+import 'package:valshop_tracker/features/storefront/presentation/widgets/reset_timer.dart';
+import 'package:valshop_tracker/main.dart';
 
 class _StubHttpClientAdapter implements HttpClientAdapter {
   _StubHttpClientAdapter(this._handler);
@@ -340,4 +349,228 @@ void main() {
       },
     );
   });
+
+  group('Storefront UI & AuthGate widget tests', () {
+    testWidgets(
+      'renders Daily Store and Night Market without overflow at 360dp width',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 640);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final storage = _InMemorySecureTokenStorage();
+        await storage.writeAccessToken('DUMMY_TOKEN');
+
+        final fakeStorefront = Storefront(
+          dailyOffers: const <StoreSkinItem>[
+            StoreSkinItem(
+              uuid: 'd1',
+              displayName: 'Protocol 781-A Phantom Level 4',
+            ),
+            StoreSkinItem(uuid: 'd2', displayName: 'Prime Vandal'),
+            StoreSkinItem(uuid: 'd3', displayName: 'Reaver Operator'),
+            StoreSkinItem(uuid: 'd4', displayName: unknownSkinDisplayName),
+          ],
+          dailyRemainingDurationInSeconds: 3661,
+          fetchedAt: DateTime.now(),
+          nightMarket: const NightMarket(
+            offers: <StoreSkinItem>[
+              StoreSkinItem(uuid: 'n1', displayName: 'Oni Phantom'),
+              StoreSkinItem(uuid: 'n2', displayName: 'Ion Sheriff'),
+              StoreSkinItem(uuid: 'n3', displayName: 'Forsaken Vandal'),
+              StoreSkinItem(uuid: 'n4', displayName: 'Gaia Ghost'),
+              StoreSkinItem(uuid: 'n5', displayName: 'Sovereign Guardian'),
+              StoreSkinItem(uuid: 'n6', displayName: 'Magepunk Spectre'),
+            ],
+            remainingDurationInSeconds: 172800,
+          ),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            retry: (_, _) => null,
+            overrides: [
+              secureTokenStorageProvider.overrideWithValue(storage),
+              storefrontRepositoryProvider.overrideWithValue(
+                _FakeStorefrontRepository(() async => fakeStorefront),
+              ),
+            ],
+            child: const MaterialApp(home: AuthGate()),
+          ),
+        );
+
+        await tester.pump();
+        await tester.pump();
+
+        expect(find.text('Daily Store'), findsOneWidget);
+        expect(find.text('Night Market'), findsOneWidget);
+        expect(find.text('Protocol 781-A Phantom Level 4'), findsOneWidget);
+        expect(find.text(unknownSkinDisplayName), findsOneWidget);
+        expect(find.byIcon(Icons.image_not_supported_outlined), findsWidgets);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'omits Night Market section completely when inactive',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 640);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final storage = _InMemorySecureTokenStorage();
+        await storage.writeAccessToken('DUMMY_TOKEN');
+
+        final fakeStorefront = Storefront(
+          dailyOffers: const <StoreSkinItem>[
+            StoreSkinItem(uuid: 'd1', displayName: 'Prime Vandal'),
+            StoreSkinItem(uuid: 'd2', displayName: 'Reaver Vandal'),
+            StoreSkinItem(uuid: 'd3', displayName: 'Oni Phantom'),
+            StoreSkinItem(uuid: 'd4', displayName: 'Ion Operator'),
+          ],
+          dailyRemainingDurationInSeconds: 1200,
+          fetchedAt: DateTime.now(),
+          nightMarket: null,
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            retry: (_, _) => null,
+            overrides: [
+              secureTokenStorageProvider.overrideWithValue(storage),
+              storefrontRepositoryProvider.overrideWithValue(
+                _FakeStorefrontRepository(() async => fakeStorefront),
+              ),
+            ],
+            child: const MaterialApp(home: AuthGate()),
+          ),
+        );
+
+        await tester.pump();
+        await tester.pump();
+
+        expect(find.text('Daily Store'), findsOneWidget);
+        expect(find.text('Night Market'), findsNothing);
+        expect(find.byType(GridView), findsOneWidget);
+        expect(find.byType(ResetTimer), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'ResetTimer counts down to zero and shows refresh prompt without auto-loop',
+      (tester) async {
+        var current = DateTime.utc(2026, 12, 29, 10, 0, 0);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ResetTimer(
+                fetchedAt: current,
+                remainingDurationInSeconds: 2,
+                now: () => current,
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text('Reset dalam 00:00:02'), findsOneWidget);
+
+        current = current.add(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(
+          find.text('Toko sudah reset — ketuk Refresh untuk memperbarui'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'AuthGate routes SessionExpiredFailure to Login screen with Sesi berakhir and Login ulang',
+      (tester) async {
+        final storage = _InMemorySecureTokenStorage();
+        await storage.writeAccessToken('DUMMY_TOKEN');
+
+        await tester.pumpWidget(
+          ProviderScope(
+            retry: (_, _) => null,
+            overrides: [
+              secureTokenStorageProvider.overrideWithValue(storage),
+              storefrontRepositoryProvider.overrideWithValue(
+                _FakeStorefrontRepository(() async {
+                  await storage.deleteAll();
+                  throw const SessionExpiredFailure(
+                    'Sesi berakhir. Silakan login ulang.',
+                    StorefrontFailureStage.storefront,
+                    401,
+                  );
+                }),
+              ),
+            ],
+            child: const MaterialApp(home: AuthGate()),
+          ),
+        );
+
+        await tester.pump();
+        await tester.pump();
+
+        expect(find.text('Sesi berakhir'), findsOneWidget);
+        expect(find.text('Login ulang'), findsOneWidget);
+        expect(find.byType(StorefrontPage), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'error screen displays Coba lagi and safe debug details in debug mode',
+      (tester) async {
+        final storage = _InMemorySecureTokenStorage();
+        await storage.writeAccessToken('DUMMY_TOKEN');
+
+        await tester.pumpWidget(
+          ProviderScope(
+            retry: (_, _) => null,
+            overrides: [
+              secureTokenStorageProvider.overrideWithValue(storage),
+              storefrontRepositoryProvider.overrideWithValue(
+                _FakeStorefrontRepository(() async {
+                  throw const ServerFailure(
+                    stage: StorefrontFailureStage.storefront,
+                    statusCode: 400,
+                    errorCode: 'INVALID_HEADERS',
+                  );
+                }),
+              ),
+            ],
+            child: const MaterialApp(home: AuthGate()),
+          ),
+        );
+
+        await tester.pump();
+        await tester.pump();
+
+        expect(find.text('Coba lagi'), findsOneWidget);
+        expect(find.text('Jenis: ServerFailure'), findsOneWidget);
+        expect(find.text('Tahap: storefront'), findsOneWidget);
+        expect(find.text('HTTP: 400'), findsOneWidget);
+        expect(find.text('errorCode: INVALID_HEADERS'), findsOneWidget);
+      },
+    );
+  });
+}
+
+class _FakeStorefrontRepository implements StorefrontRepository {
+  _FakeStorefrontRepository(this._onFetch);
+
+  final Future<Storefront> Function() _onFetch;
+
+  @override
+  Future<Storefront> fetchStorefront() => _onFetch();
 }

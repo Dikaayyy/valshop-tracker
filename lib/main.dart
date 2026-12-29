@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'features/auth/presentation/auth_providers.dart';
 import 'features/auth/presentation/login_webview_page.dart';
+import 'features/storefront/presentation/storefront_page.dart';
 
 void main() {
   runApp(
@@ -77,31 +78,47 @@ class AuthGate extends ConsumerWidget {
       ),
       data: (status) {
         if (status == AuthStatus.authenticated) {
-          return Scaffold(
-            appBar: AppBar(title: const Text('Valorant Store Tracker')),
-            body: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text('Sudah login'),
-                  const SizedBox(height: 16),
-                  FilledButton(
-                    onPressed: () =>
-                        ref.read(authControllerProvider.notifier).logout(),
-                    child: const Text('Logout'),
-                  ),
-                ],
-              ),
-            ),
-          );
+          return const StorefrontPage();
         }
+
+        final isSessionExpired = status == AuthStatus.sessionExpired;
 
         return Scaffold(
           appBar: AppBar(title: const Text('Valorant Store Tracker')),
           body: Center(
-            child: FilledButton(
-              onPressed: () => _openLogin(context, ref),
-              child: const Text('Login'),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (isSessionExpired) ...[
+                    Icon(
+                      Icons.lock_clock_outlined,
+                      size: 40,
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Sesi berakhir',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Silakan login ulang untuk melihat toko Anda.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 20),
+                  ],
+                  FilledButton(
+                    onPressed: () => _openLogin(context, ref),
+                    child: Text(isSessionExpired ? 'Login ulang' : 'Login'),
+                  ),
+                ],
+              ),
             ),
           ),
         );
