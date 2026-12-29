@@ -223,8 +223,31 @@ class _SectionHeader extends StatelessWidget {
   }
 }
 
-class _StorefrontLoadingView extends StatelessWidget {
+class _StorefrontLoadingView extends StatefulWidget {
   const _StorefrontLoadingView();
+
+  @override
+  State<_StorefrontLoadingView> createState() => _StorefrontLoadingViewState();
+}
+
+class _StorefrontLoadingViewState extends State<_StorefrontLoadingView>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _shimmerController;
+
+  @override
+  void initState() {
+    super.initState();
+    _shimmerController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1400),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _shimmerController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -258,19 +281,20 @@ class _StorefrontLoadingView extends StatelessWidget {
           const TacticalRule(),
           const SizedBox(height: 14),
           Expanded(
-            child: ListView.separated(
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: 4,
-              separatorBuilder: (_, _) => const SizedBox(height: 10),
-              itemBuilder: (_, index) => Container(
-                height: 118,
-                decoration: BoxDecoration(
-                  color: ValorantColors.surface.withValues(
-                    alpha: (1 - (index * 0.2)).clamp(0.25, 1.0),
+            child: AnimatedBuilder(
+              animation: _shimmerController,
+              builder: (context, _) {
+                final progress = _shimmerController.value;
+                return ListView.separated(
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: 4,
+                  separatorBuilder: (_, _) => const SizedBox(height: 10),
+                  itemBuilder: (_, index) => _SkeletonSkinBanner(
+                    slotNumber: index + 1,
+                    progress: (progress + index * 0.12) % 1.0,
                   ),
-                  border: Border.all(color: ValorantColors.hairline),
-                ),
-              ),
+                );
+              },
             ),
           ),
           Container(
@@ -292,6 +316,131 @@ class _StorefrontLoadingView extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _SkeletonSkinBanner extends StatelessWidget {
+  const _SkeletonSkinBanner({
+    required this.slotNumber,
+    required this.progress,
+  });
+
+  final int slotNumber;
+  final double progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final slide = -1.4 + (progress * 2.8);
+    final slotLabel = slotNumber.toString().padLeft(2, '0');
+
+    return SizedBox(
+      height: 122,
+      child: ClipRect(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                color: ValorantColors.voidBg,
+                border: Border.fromBorderSide(
+                  BorderSide(color: ValorantColors.hairline),
+                ),
+              ),
+            ),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment(slide - 0.6, -0.35),
+                  end: Alignment(slide + 0.6, 0.35),
+                  colors: [
+                    Colors.transparent,
+                    Colors.white.withValues(alpha: 0.05),
+                    ValorantColors.red.withValues(alpha: 0.05),
+                    Colors.white.withValues(alpha: 0.05),
+                    Colors.transparent,
+                  ],
+                  stops: const [0.0, 0.35, 0.5, 0.65, 1.0],
+                ),
+              ),
+            ),
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              child: Container(
+                width: 3,
+                color: ValorantColors.hairlineStrong.withValues(alpha: 0.35),
+              ),
+            ),
+            const Positioned(
+              right: 8,
+              top: 8,
+              child: CornerTick(size: 10, color: ValorantColors.hairline),
+            ),
+            Positioned(
+              left: 14,
+              top: 10,
+              child: Text(
+                slotLabel,
+                style: TextStyle(
+                  color: ValorantColors.muted.withValues(alpha: 0.35),
+                  fontFamily: 'monospace',
+                  fontSize: 10,
+                  letterSpacing: 1.5,
+                ),
+              ),
+            ),
+            Positioned(
+              left: 104,
+              right: 28,
+              top: 22,
+              child: Container(
+                height: 36,
+                color: Colors.white.withValues(alpha: 0.045),
+              ),
+            ),
+            Positioned(
+              left: 14,
+              right: 14,
+              bottom: 12,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 78,
+                          height: 8,
+                          color: Colors.white.withValues(alpha: 0.06),
+                        ),
+                        const SizedBox(height: 6),
+                        Container(
+                          width: 148,
+                          height: 14,
+                          color: Colors.white.withValues(alpha: 0.09),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Container(
+                    width: 64,
+                    height: 24,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.06),
+                      border: Border.all(color: ValorantColors.hairline),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
