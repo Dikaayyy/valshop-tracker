@@ -100,10 +100,14 @@ class StorefrontRepositoryImpl implements StorefrontRepository {
         throw const RequestCancelledFailure();
       }
 
-      final catalog = await _runStage(
+      final catalogFuture = _runStage(
         StorefrontFailureStage.catalog,
         () => _valorantApiDataSource.getSkinCatalog(riotClientVersion),
       );
+      final tierMapFuture =
+          _valorantApiDataSource.getSkinTierMap(riotClientVersion);
+      final catalog = await catalogFuture;
+      final tierMap = await tierMapFuture;
 
       if (!await _isFetchStillValid(startEpoch, accessToken)) {
         throw const RequestCancelledFailure();
@@ -112,6 +116,7 @@ class StorefrontRepositoryImpl implements StorefrontRepository {
       return _mapToEntity(
         dto: storefrontDto,
         catalog: catalog,
+        tierMap: tierMap,
         fetchedAt: fetchedAt,
       );
     } on _StagedException catch (staged) {
@@ -169,19 +174,40 @@ class StorefrontRepositoryImpl implements StorefrontRepository {
   Storefront _mapToEntity({
     required StorefrontDto dto,
     required Map<String, SkinLevelDto> catalog,
+    required Map<String, SkinTierInfo> tierMap,
     required DateTime fetchedAt,
   }) {
     final dailyOffers = dto.dailyOfferUuids
-        .map((uuid) => _resolveSkin(uuid, catalog))
+        .map(
+          (uuid) => _resolveSkin(
+            uuid,
+            catalog,
+            tierMap: tierMap,
+            priceVp: dto.dailyOfferPricesVp[uuid.toLowerCase()],
+          ),
+        )
         .toList(growable: false);
 
     final bonusStore = dto.bonusStore;
     final NightMarket? nightMarket = bonusStore == null
         ? null
         : NightMarket(
-            offers: bonusStore.offerUuids
-                .map((uuid) => _resolveSkin(uuid, catalog))
-                .toList(growable: false),
+            offers: bonusStore.offerDetails.isNotEmpty
+                ? bonusStore.offerDetails
+                    .map(
+                      (detail) => _resolveSkin(
+                        detail.uuid,
+                        catalog,
+                        tierMap: tierMap,
+                        priceVp: detail.priceVp,
+                        discountedPriceVp: detail.discountedPriceVp,
+                        discountPercent: detail.discountPercent,
+                      ),
+                    )
+                    .toList(growable: false)
+                : bonusStore.offerUuids
+                    .map((uuid) => _resolveSkin(uuid, catalog, tierMap: tierMap))
+                    .toList(growable: false),
             remainingDurationInSeconds: bonusStore.remainingDurationInSeconds,
           );
 
@@ -195,13 +221,23 @@ class StorefrontRepositoryImpl implements StorefrontRepository {
 
   StoreSkinItem _resolveSkin(
     String uuid,
-    Map<String, SkinLevelDto> catalog,
-  ) {
-    final matched = catalog[uuid.toLowerCase()];
+    Map<String, SkinLevelDto> catalog, {
+    required Map<String, SkinTierInfo> tierMap,
+    int? priceVp,
+    int? discountedPriceVp,
+    int? discountPercent,
+  }) {
+    final key = uuid.toLowerCase();
+    final matched = catalog[key];
+    final tier = tierMap[key];
     if (matched == null) {
       return StoreSkinItem(
         uuid: uuid,
         displayName: unknownSkinDisplayName,
+        priceVp: priceVp,
+        discountedPriceVp: discountedPriceVp,
+        discountPercent: discountPercent,
+        tier: tier,
       );
     }
 
@@ -209,6 +245,10 @@ class StorefrontRepositoryImpl implements StorefrontRepository {
       uuid: uuid,
       displayName: matched.displayName,
       displayIcon: matched.displayIcon,
+      priceVp: priceVp,
+      discountedPriceVp: discountedPriceVp,
+      discountPercent: discountPercent,
+      tier: tier,
     );
   }
 

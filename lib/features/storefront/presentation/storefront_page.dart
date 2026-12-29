@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/error/failures.dart';
+import '../../../core/theme/valorant_theme.dart';
 import '../../auth/presentation/auth_providers.dart';
 import '../domain/entities/storefront.dart';
 import 'storefront_providers.dart';
@@ -12,6 +13,17 @@ import 'widgets/skin_card.dart';
 class StorefrontPage extends ConsumerWidget {
   const StorefrontPage({super.key});
 
+  Future<void> _confirmAndLogout(BuildContext context, WidgetRef ref) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierColor: const Color(0xC9060A0E),
+      builder: (_) => const _LogoutConfirmDialog(),
+    );
+    if (confirmed == true) {
+      await ref.read(authControllerProvider.notifier).logout();
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final storefrontState = ref.watch(storefrontControllerProvider);
@@ -19,28 +31,59 @@ class StorefrontPage extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Valorant Store'),
+        titleSpacing: 16,
+        title: const Row(
+          children: [
+            ValorantLogoMark(size: 18),
+            SizedBox(width: 10),
+            Text(
+              'STORE',
+              style: TextStyle(
+                color: ValorantColors.bone,
+                fontSize: 20,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 2.6,
+              ),
+            ),
+          ],
+        ),
         actions: [
-          IconButton(
+          ValorantIconButton(
             tooltip: 'Refresh',
+            icon: Icons.refresh,
             onPressed: isLoading
                 ? null
                 : () =>
                     ref.read(storefrontControllerProvider.notifier).refresh(),
-            icon: const Icon(Icons.refresh),
           ),
-          IconButton(
+          const SizedBox(width: 8),
+          ValorantIconButton(
             tooltip: 'Logout',
-            onPressed: () =>
-                ref.read(authControllerProvider.notifier).logout(),
-            icon: const Icon(Icons.logout),
+            icon: Icons.logout,
+            onPressed: () => _confirmAndLogout(context, ref),
           ),
+          const SizedBox(width: 16),
         ],
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(2),
+          child: isLoading
+              ? const LinearProgressIndicator(minHeight: 2)
+              : Stack(
+                  children: [
+                    Container(height: 1, color: ValorantColors.hairline),
+                    Container(
+                      width: 56,
+                      height: 2,
+                      color: ValorantColors.red,
+                    ),
+                  ],
+                ),
+        ),
       ),
       body: storefrontState.when(
         skipLoadingOnRefresh: false,
         skipLoadingOnReload: false,
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const _StorefrontLoadingView(),
         error: (error, _) => _StorefrontErrorView(
           error: error,
           onRetry: () =>
@@ -72,43 +115,60 @@ class _StorefrontContent extends StatelessWidget {
     final nightMarket = storefront.nightMarket;
 
     return RefreshIndicator(
+      color: ValorantColors.red,
+      backgroundColor: ValorantColors.voidBg,
       onRefresh: onRefresh,
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 28),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'Daily Store',
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-            ),
-            const SizedBox(height: 4),
-            ResetTimer(
-              fetchedAt: storefront.fetchedAt,
-              remainingDurationInSeconds:
-                  storefront.dailyRemainingDurationInSeconds,
-            ),
-            const SizedBox(height: 12),
-            _SkinGrid(items: storefront.dailyOffers),
-            if (nightMarket != null) ...[
-              const SizedBox(height: 24),
-              Text(
-                'Night Market',
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-              ),
-              const SizedBox(height: 4),
-              ResetTimer(
+            _SectionHeader(
+              eyebrow: '// DAILY ROTATION · AP SHARD',
+              title: 'Daily Store',
+              timer: ResetTimer(
                 fetchedAt: storefront.fetchedAt,
                 remainingDurationInSeconds:
-                    nightMarket.remainingDurationInSeconds,
+                    storefront.dailyRemainingDurationInSeconds,
               ),
-              const SizedBox(height: 12),
-              _SkinGrid(items: nightMarket.offers),
+            ),
+            const SizedBox(height: 14),
+            for (var i = 0; i < storefront.dailyOffers.length; i++) ...[
+              SkinCard(
+                item: storefront.dailyOffers[i],
+                slotNumber: i + 1,
+              ),
+              if (i != storefront.dailyOffers.length - 1)
+                const SizedBox(height: 10),
+            ],
+            if (nightMarket != null) ...[
+              const SizedBox(height: 28),
+              _SectionHeader(
+                eyebrow: '// BONUS EVENT · LIMITED ROTATION',
+                title: 'Night Market',
+                timer: ResetTimer(
+                  fetchedAt: storefront.fetchedAt,
+                  remainingDurationInSeconds:
+                      nightMarket.remainingDurationInSeconds,
+                ),
+              ),
+              const SizedBox(height: 14),
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: nightMarket.offers.length,
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  crossAxisSpacing: 10,
+                  mainAxisSpacing: 10,
+                  childAspectRatio: 0.78,
+                ),
+                itemBuilder: (context, index) => NightMarketCard(
+                  item: nightMarket.offers[index],
+                  slotNumber: index + 1,
+                ),
+              ),
             ],
           ],
         ),
@@ -117,24 +177,122 @@ class _StorefrontContent extends StatelessWidget {
   }
 }
 
-class _SkinGrid extends StatelessWidget {
-  const _SkinGrid({required this.items});
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader({
+    required this.eyebrow,
+    required this.title,
+    required this.timer,
+  });
 
-  final List<StoreSkinItem> items;
+  final String eyebrow;
+  final String title;
+  final Widget timer;
 
   @override
   Widget build(BuildContext context) {
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemCount: items.length,
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        crossAxisSpacing: 10,
-        mainAxisSpacing: 10,
-        childAspectRatio: 0.92,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          eyebrow,
+          style: const TextStyle(
+            color: ValorantColors.red,
+            fontFamily: 'monospace',
+            fontSize: 10,
+            fontWeight: FontWeight.bold,
+            letterSpacing: 1.8,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          title,
+          style: const TextStyle(
+            color: ValorantColors.bone,
+            fontSize: 28,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 1.4,
+            height: 1.05,
+          ),
+        ),
+        const SizedBox(height: 8),
+        timer,
+        const SizedBox(height: 10),
+        const TacticalRule(),
+      ],
+    );
+  }
+}
+
+class _StorefrontLoadingView extends StatelessWidget {
+  const _StorefrontLoadingView();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            '// FETCHING STOREFRONT',
+            style: TextStyle(
+              color: ValorantColors.red,
+              fontFamily: 'monospace',
+              fontSize: 10,
+              fontWeight: FontWeight.bold,
+              letterSpacing: 1.8,
+            ),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Daily Store',
+            style: TextStyle(
+              color: ValorantColors.bone,
+              fontSize: 28,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 1.4,
+              height: 1.05,
+            ),
+          ),
+          const SizedBox(height: 14),
+          const TacticalRule(),
+          const SizedBox(height: 14),
+          Expanded(
+            child: ListView.separated(
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: 4,
+              separatorBuilder: (_, _) => const SizedBox(height: 10),
+              itemBuilder: (_, index) => Container(
+                height: 118,
+                decoration: BoxDecoration(
+                  color: ValorantColors.surface.withValues(
+                    alpha: (1 - (index * 0.2)).clamp(0.25, 1.0),
+                  ),
+                  border: Border.all(color: ValorantColors.hairline),
+                ),
+              ),
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: ValorantColors.voidBg,
+              border: Border.all(color: ValorantColors.hairline),
+            ),
+            child: const Text(
+              'SYNCING CATALOG...',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: ValorantColors.red,
+                fontFamily: 'monospace',
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 2,
+              ),
+            ),
+          ),
+        ],
       ),
-      itemBuilder: (context, index) => SkinCard(item: items[index]),
     );
   }
 }
@@ -158,34 +316,73 @@ class _StorefrontErrorView extends StatelessWidget {
 
     return Center(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              isSessionExpired ? Icons.lock_clock_outlined : Icons.error_outline,
-              size: 40,
-              color: Theme.of(context).colorScheme.error,
+            Stack(
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(24),
+                  decoration: BoxDecoration(
+                    color: ValorantColors.voidBg,
+                    border: Border.all(color: ValorantColors.hairline),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        isSessionExpired
+                            ? Icons.lock_clock_outlined
+                            : Icons.error_outline,
+                        size: 36,
+                        color: ValorantColors.red,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        isSessionExpired
+                            ? '// SESSION_EXPIRED'
+                            : '// STOREFRONT_FAILURE',
+                        style: const TextStyle(
+                          color: ValorantColors.red,
+                          fontFamily: 'monospace',
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 1.8,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        message,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: ValorantColors.bone,
+                          fontSize: 14,
+                          height: 1.5,
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      ValorantButton(
+                        label: isSessionExpired ? 'Login ulang' : 'Coba lagi',
+                        onPressed: isSessionExpired ? onReLogin : onRetry,
+                      ),
+                    ],
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  child: Container(
+                    width: 72,
+                    height: 3,
+                    color: ValorantColors.red,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 12),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyLarge,
-            ),
-            const SizedBox(height: 16),
-            if (isSessionExpired)
-              FilledButton(
-                onPressed: onReLogin,
-                child: const Text('Login ulang'),
-              )
-            else
-              FilledButton(
-                onPressed: onRetry,
-                child: const Text('Coba lagi'),
-              ),
             if (kDebugMode && failure != null) ...[
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
               _DebugFailureDetails(failure: failure),
             ],
           ],
@@ -202,28 +399,34 @@ class _DebugFailureDetails extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textStyle = Theme.of(context).textTheme.bodySmall?.copyWith(
-          color: colorScheme.onSurfaceVariant,
-        );
+    const textStyle = TextStyle(
+      color: ValorantColors.bone,
+      fontFamily: 'monospace',
+      fontSize: 11,
+      height: 1.55,
+    );
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(8),
+        color: ValorantColors.voidBg,
+        border: Border.all(color: ValorantColors.hairline),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
+          const Text(
             'Info Debug',
-            style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
+            style: TextStyle(
+              color: ValorantColors.red,
+              fontFamily: 'monospace',
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+              letterSpacing: 1.2,
+            ),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 6),
           Text('Jenis: ${failure.failureType}', style: textStyle),
           Text('Tahap: ${failure.stage?.label ?? '-'}', style: textStyle),
           Text(
@@ -232,6 +435,152 @@ class _DebugFailureDetails extends StatelessWidget {
           ),
           if (failure.errorCode != null)
             Text('errorCode: ${failure.errorCode}', style: textStyle),
+        ],
+      ),
+    );
+  }
+}
+
+class _LogoutConfirmDialog extends StatelessWidget {
+  const _LogoutConfirmDialog();
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24),
+      shape: const RoundedRectangleBorder(),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Stack(
+            children: [
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(24),
+                decoration: BoxDecoration(
+                  color: ValorantColors.navy,
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.18),
+                  ),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 48,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        color: ValorantColors.surface,
+                        border: Border.all(color: ValorantColors.redHairline),
+                      ),
+                      child: const Icon(
+                        Icons.logout,
+                        size: 20,
+                        color: ValorantColors.red,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      '// CONFIRM_LOGOUT',
+                      style: TextStyle(
+                        color: ValorantColors.red,
+                        fontFamily: 'monospace',
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 2,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'KELUAR DARI AKUN?',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: ValorantColors.bone,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1.4,
+                        height: 1.1,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Token di Keystore dan cookie WebView akan dihapus. Kamu perlu login ulang untuk melihat toko.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: ValorantColors.muted,
+                        fontSize: 13,
+                        height: 1.5,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Container(height: 1, color: ValorantColors.hairline),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Material(
+                            color: ValorantColors.surface,
+                            shape: const RoundedRectangleBorder(
+                              side: BorderSide(color: Color(0x38FFFFFF)),
+                            ),
+                            child: InkWell(
+                              onTap: () => Navigator.of(context).pop(false),
+                              child: const SizedBox(
+                                height: 48,
+                                child: Center(
+                                  child: Text(
+                                    'BATAL',
+                                    style: TextStyle(
+                                      color: ValorantColors.bone,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 2,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: ValorantButton(
+                            label: 'LOGOUT',
+                            onPressed: () => Navigator.of(context).pop(true),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              Positioned(
+                left: 0,
+                top: 0,
+                child: Container(
+                  width: 72,
+                  height: 3,
+                  color: ValorantColors.red,
+                ),
+              ),
+              const Positioned(
+                right: 8,
+                top: 8,
+                child: CornerTick(size: 12, color: ValorantColors.red),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'TAP OUTSIDE TO CANCEL',
+            style: TextStyle(
+              color: ValorantColors.muted,
+              fontFamily: 'monospace',
+              fontSize: 10,
+              letterSpacing: 1.2,
+            ),
+          ),
         ],
       ),
     );

@@ -4,6 +4,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../../../core/constants/riot_constants.dart';
+import '../../../core/theme/valorant_theme.dart';
 import '../data/auth_redirect_parser.dart';
 
 class LoginWebViewPage extends StatefulWidget {
@@ -137,60 +138,162 @@ class _LoginWebViewPageState extends State<LoginWebViewPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: ValorantColors.navy,
       appBar: AppBar(
-        title: const Text('Login Riot'),
+        titleSpacing: 0,
+        title: const Text(
+          'RIOT SIGN IN',
+          style: TextStyle(
+            color: ValorantColors.bone,
+            fontSize: 16,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 2.2,
+          ),
+        ),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: Center(
+              child: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: ValorantColors.surface,
+                  border: Border.all(color: ValorantColors.redHairline),
+                ),
+                child: const Icon(
+                  Icons.lock_outline,
+                  size: 16,
+                  color: ValorantColors.red,
+                ),
+              ),
+            ),
+          ),
+        ],
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(2),
+          child: _progress < 100 && !_hasLoadError
+              ? LinearProgressIndicator(
+                  minHeight: 2,
+                  value: _progress > 0 ? _progress / 100 : null,
+                )
+              : Container(height: 1, color: ValorantColors.hairline),
+        ),
       ),
       body: Column(
         children: [
-          if (_progress < 100 && !_hasLoadError)
-            LinearProgressIndicator(
-              value: _progress > 0 ? _progress / 100 : null,
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: const BoxDecoration(
+              color: ValorantColors.voidBg,
+              border: Border(
+                bottom: BorderSide(color: ValorantColors.hairline),
+              ),
             ),
-          if (kDebugMode && _lastBlockedDebugHost != null)
-            Material(
-              color: Theme.of(context).colorScheme.errorContainer,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
+            child: Row(
+              children: [
+                Container(
+                  width: 6,
+                  height: 12,
+                  color: ValorantColors.tealOk,
                 ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.block,
-                      size: 16,
-                      color: Theme.of(context).colorScheme.onErrorContainer,
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'https://auth.riotgames.com',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: ValorantColors.bone,
+                      fontFamily: 'monospace',
+                      fontSize: 11,
+                      letterSpacing: 0.4,
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Host diblokir: $_lastBlockedDebugHost',
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.onErrorContainer,
-                          fontSize: 12,
-                        ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (kDebugMode && _lastBlockedDebugHost != null)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: ValorantColors.redSurface,
+                border: Border.all(color: ValorantColors.redHairline),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.block, size: 14, color: ValorantColors.red),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Host diblokir: $_lastBlockedDebugHost',
+                      style: const TextStyle(
+                        color: ValorantColors.bone,
+                        fontFamily: 'monospace',
+                        fontSize: 11,
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           Expanded(
             child: _hasLoadError
                 ? Center(
                     child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
+                      padding: const EdgeInsets.all(20),
+                      child: Stack(
                         children: [
-                          const Text(
-                            'Gagal memuat halaman login. Periksa koneksi internet.',
-                            textAlign: TextAlign.center,
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(24),
+                            decoration: BoxDecoration(
+                              color: ValorantColors.voidBg,
+                              border: Border.all(
+                                color: ValorantColors.hairline,
+                              ),
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Text(
+                                  '// CONNECTION_ABORTED',
+                                  style: TextStyle(
+                                    color: ValorantColors.red,
+                                    fontFamily: 'monospace',
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                    letterSpacing: 1.8,
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                const Text(
+                                  'Gagal memuat halaman login. Periksa koneksi internet.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: ValorantColors.bone,
+                                    fontSize: 14,
+                                    height: 1.5,
+                                  ),
+                                ),
+                                const SizedBox(height: 20),
+                                ValorantButton(
+                                  label: 'Coba lagi',
+                                  onPressed: _reloadAuthorizePage,
+                                ),
+                              ],
+                            ),
                           ),
-                          const SizedBox(height: 16),
-                          FilledButton(
-                            onPressed: _reloadAuthorizePage,
-                            child: const Text('Coba lagi'),
+                          Positioned(
+                            left: 0,
+                            top: 0,
+                            child: Container(
+                              width: 72,
+                              height: 3,
+                              color: ValorantColors.red,
+                            ),
                           ),
                         ],
                       ),

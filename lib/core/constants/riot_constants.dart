@@ -47,6 +47,13 @@ abstract final class RiotConstants {
       'https://valorant-api.com/v1/version';
   static const String valorantSkinLevelsUrl =
       'https://valorant-api.com/v1/weapons/skinlevels';
+  static const String valorantWeaponsUrl =
+      'https://valorant-api.com/v1/weapons';
+  static const String valorantContentTiersUrl =
+      'https://valorant-api.com/v1/contenttiers';
+
+  static const String valorantPointsCurrencyId =
+      '85ad13f7-3d1b-5128-9eb2-7cd8ee0b5741';
 
   static const String headerAuthorization = 'Authorization';
   static const String headerEntitlementsJwt = 'X-Riot-Entitlements-JWT';
@@ -73,4 +80,5 @@ abstract final class RiotConstants {
   static const String storageKeyPuuid = 'riot_puuid';
 
   static const String skinLevelsCacheFileName = 'skinlevels_cache.json';
+  static const String skinTiersCacheFileName = 'skintiers_v2_cache.json';
 }

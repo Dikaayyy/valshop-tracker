@@ -11,6 +11,7 @@ import 'package:valshop_tracker/core/error/failures.dart';
 import 'package:valshop_tracker/core/network/dio_factory.dart';
 import 'package:valshop_tracker/core/storage/secure_token_storage.dart';
 import 'package:valshop_tracker/core/storage/session_wiper.dart';
+import 'package:valshop_tracker/core/theme/valorant_theme.dart';
 import 'package:valshop_tracker/features/auth/presentation/auth_providers.dart';
 import 'package:valshop_tracker/features/storefront/data/datasources/riot_store_remote_data_source.dart';
 import 'package:valshop_tracker/features/storefront/data/datasources/valorant_api_data_source.dart';
@@ -457,7 +458,7 @@ void main() {
 
         expect(find.text('Daily Store'), findsOneWidget);
         expect(find.text('Night Market'), findsNothing);
-        expect(find.byType(GridView), findsOneWidget);
+        expect(find.byType(GridView), findsNothing);
         expect(find.byType(ResetTimer), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
@@ -561,6 +562,249 @@ void main() {
         expect(find.text('Tahap: storefront'), findsOneWidget);
         expect(find.text('HTTP: 400'), findsOneWidget);
         expect(find.text('errorCode: INVALID_HEADERS'), findsOneWidget);
+      },
+    );
+
+    test(
+      'parses VP prices, Night Market discounts, and best-effort content tier enrichment',
+      () async {
+        final tempDir =
+            await Directory.systemTemp.createTemp('valshop_tier_test_');
+        addTearDown(() async {
+          if (await tempDir.exists()) {
+            await tempDir.delete(recursive: true);
+          }
+        });
+
+        final dto = StorefrontDto.fromJson(<String, dynamic>{
+          'SkinsPanelLayout': <String, dynamic>{
+            'SingleItemOffers': <String>['daily-1'],
+            'SingleItemStoreOffers': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'OfferID': 'daily-1',
+                'Cost': <String, dynamic>{
+                  RiotConstants.valorantPointsCurrencyId: 1775,
+                },
+              },
+            ],
+            'SingleItemOffersRemainingDurationInSeconds': 3600,
+          },
+          'BonusStore': <String, dynamic>{
+            'BonusStoreRemainingDurationInSeconds': 86400,
+            'BonusStoreOffers': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'Offer': <String, dynamic>{
+                  'OfferID': 'nm-offer',
+                  'Cost': <String, dynamic>{
+                    RiotConstants.valorantPointsCurrencyId: 1775,
+                  },
+                  'Rewards': <Map<String, dynamic>>[
+                    <String, dynamic>{'ItemID': 'nm-1'},
+                  ],
+                },
+                'DiscountCosts': <String, dynamic>{
+                  RiotConstants.valorantPointsCurrencyId: 1154,
+                },
+                'DiscountPercent': 35,
+              },
+            ],
+          },
+        });
+
+        expect(dto.dailyOfferPricesVp['daily-1'], 1775);
+        expect(dto.bonusStore!.offerDetails.single.priceVp, 1775);
+        expect(dto.bonusStore!.offerDetails.single.discountedPriceVp, 1154);
+        expect(dto.bonusStore!.offerDetails.single.discountPercent, 35);
+
+        final valorantDio = DioFactory.createValorantApiDio();
+        valorantDio.httpClientAdapter = _StubHttpClientAdapter((options) async {
+          final url = options.uri.toString();
+          if (url == RiotConstants.valorantContentTiersUrl) {
+            return _jsonResponse(<String, dynamic>{
+              'data': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'uuid': 'tier-premium',
+                  'displayName': 'Premium Edition',
+                  'highlightColor': 'd1548d33',
+                  'displayIcon': 'https://media.valorant-api.com/premium.png',
+                },
+              ],
+            });
+          }
+          if (url == RiotConstants.valorantWeaponsUrl) {
+            return _jsonResponse(<String, dynamic>{
+              'data': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'displayName': 'Vandal',
+                  'skins': <Map<String, dynamic>>[
+                    <String, dynamic>{
+                      'contentTierUuid': 'TIER-PREMIUM',
+                      'levels': <Map<String, dynamic>>[
+                        <String, dynamic>{'uuid': 'DAILY-1'},
+                      ],
+                    },
+                  ],
+                },
+                <String, dynamic>{
+                  'displayName': 'Melee',
+                  'skins': <Map<String, dynamic>>[
+                    <String, dynamic>{
+                      'contentTierUuid': 'TIER-PREMIUM',
+                      'levels': <Map<String, dynamic>>[
+                        <String, dynamic>{'uuid': 'KNIFE-1'},
+                      ],
+                    },
+                  ],
+                },
+              ],
+            });
+          }
+          throw StateError('Unexpected URL');
+        });
+
+        final dataSource = ValorantApiDataSource(
+          dio: valorantDio,
+          getSupportDirectory: () async => tempDir,
+        );
+        final tierMap = await dataSource.getSkinTierMap('v1');
+        expect(tierMap['daily-1']?.displayName, 'Premium Edition');
+        expect(tierMap['daily-1']?.highlightColorHex, '#D1548D');
+        expect(tierMap['daily-1']?.weaponName, 'Vandal');
+        expect(tierMap['knife-1']?.weaponName, 'Melee');
+        expect(
+          tierMap['daily-1']?.displayIcon,
+          'https://media.valorant-api.com/premium.png',
+        );
+      },
+    );
+
+    testWidgets(
+      'renders tier label, VP prices, and Night Market discount badge at 360dp width',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 640);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final storage = _InMemorySecureTokenStorage();
+        await storage.writeAccessToken('DUMMY_TOKEN');
+
+        final fakeStorefront = Storefront(
+          dailyOffers: const <StoreSkinItem>[
+            StoreSkinItem(
+              uuid: 'd1',
+              displayName: 'Prime Vandal',
+              priceVp: 1775,
+              tier: SkinTierInfo(
+                displayName: 'Premium Edition',
+                highlightColorHex: '#D1548D',
+              ),
+            ),
+          ],
+          dailyRemainingDurationInSeconds: 3600,
+          fetchedAt: DateTime.now(),
+          nightMarket: const NightMarket(
+            offers: <StoreSkinItem>[
+              StoreSkinItem(
+                uuid: 'n1',
+                displayName: 'Ion Sheriff',
+                priceVp: 1775,
+                discountedPriceVp: 1154,
+                discountPercent: 35,
+                tier: SkinTierInfo(
+                  displayName: 'Premium Edition',
+                  highlightColorHex: '#D1548D',
+                ),
+              ),
+            ],
+            remainingDurationInSeconds: 86400,
+          ),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            retry: (_, _) => null,
+            overrides: [
+              secureTokenStorageProvider.overrideWithValue(storage),
+              storefrontRepositoryProvider.overrideWithValue(
+                _FakeStorefrontRepository(() async => fakeStorefront),
+              ),
+            ],
+            child: const MaterialApp(home: AuthGate()),
+          ),
+        );
+
+        await tester.pump();
+        await tester.pump();
+
+        expect(find.text('PREMIUM EDITION'), findsOneWidget);
+        expect(find.text('VANDAL'), findsOneWidget);
+        expect(find.text('1,775'), findsNWidgets(2));
+        expect(find.text('-35%'), findsOneWidget);
+        expect(find.text('1,154'), findsOneWidget);
+        expect(find.byType(ValorantPointsIcon), findsNWidgets(2));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Logout button opens confirmation modal; Batal keeps session and Logout wipes it',
+      (tester) async {
+        final storage = _InMemorySecureTokenStorage();
+        await storage.writeAccessToken('DUMMY_TOKEN');
+
+        final fakeStorefront = Storefront(
+          dailyOffers: const <StoreSkinItem>[
+            StoreSkinItem(uuid: 'd1', displayName: 'Prime Vandal'),
+          ],
+          dailyRemainingDurationInSeconds: 3600,
+          fetchedAt: DateTime.now(),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            retry: (_, _) => null,
+            overrides: [
+              secureTokenStorageProvider.overrideWithValue(storage),
+              storefrontRepositoryProvider.overrideWithValue(
+                _FakeStorefrontRepository(() async => fakeStorefront),
+              ),
+              sessionWiperProvider.overrideWithValue(
+                SessionWiper(
+                  secureStorage: storage,
+                  clearWebViewCookies: () async => true,
+                ),
+              ),
+            ],
+            child: const MaterialApp(home: AuthGate()),
+          ),
+        );
+
+        await tester.pump();
+        await tester.pump();
+
+        // Tap Logout -> modal opens, session intact.
+        await tester.tap(find.byIcon(Icons.logout));
+        await tester.pumpAndSettle();
+        expect(find.text('KELUAR DARI AKUN?'), findsOneWidget);
+        expect(find.text('BATAL'), findsOneWidget);
+        expect(find.text('LOGOUT'), findsOneWidget);
+
+        // Tap BATAL -> stays on Storefront, token still stored.
+        await tester.tap(find.text('BATAL'));
+        await tester.pumpAndSettle();
+        expect(find.byType(StorefrontPage), findsOneWidget);
+        expect(await storage.readAccessToken(), 'DUMMY_TOKEN');
+
+        // Tap Logout again -> confirm LOGOUT -> session wiped & returns to Login.
+        await tester.tap(find.byIcon(Icons.logout));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('LOGOUT'));
+        await tester.pumpAndSettle();
+        expect(find.byType(StorefrontPage), findsNothing);
+        expect(await storage.readAccessToken(), isNull);
       },
     );
   });

@@ -1,10 +1,63 @@
+import '../../../../core/constants/riot_constants.dart';
+
+int? _extractVpCost(Object? rawCostMap) {
+  if (rawCostMap is! Map<String, dynamic>) {
+    return null;
+  }
+  for (final entry in rawCostMap.entries) {
+    if (entry.key.toLowerCase() == RiotConstants.valorantPointsCurrencyId) {
+      final value = entry.value;
+      if (value is num) {
+        final cost = value.toInt();
+        return cost >= 0 ? cost : null;
+      }
+    }
+  }
+  return null;
+}
+
+String? _extractOfferItemUuid(Map<String, dynamic> offer) {
+  final rewards = offer['Rewards'];
+  if (rewards is List && rewards.isNotEmpty) {
+    final firstReward = rewards.first;
+    if (firstReward is Map<String, dynamic>) {
+      final candidate = firstReward['ItemID'];
+      if (candidate is String && candidate.trim().isNotEmpty) {
+        return candidate.trim();
+      }
+    }
+  }
+
+  final fallbackOfferId = offer['OfferID'];
+  if (fallbackOfferId is String && fallbackOfferId.trim().isNotEmpty) {
+    return fallbackOfferId.trim();
+  }
+  return null;
+}
+
+class BonusStoreOfferDto {
+  const BonusStoreOfferDto({
+    required this.uuid,
+    this.priceVp,
+    this.discountedPriceVp,
+    this.discountPercent,
+  });
+
+  final String uuid;
+  final int? priceVp;
+  final int? discountedPriceVp;
+  final int? discountPercent;
+}
+
 class BonusStoreDto {
   const BonusStoreDto({
     required this.offerUuids,
     required this.remainingDurationInSeconds,
+    this.offerDetails = const <BonusStoreOfferDto>[],
   });
 
   final List<String> offerUuids;
+  final List<BonusStoreOfferDto> offerDetails;
   final int remainingDurationInSeconds;
 
   static BonusStoreDto? fromJsonOrNull(Object? rawBonusStore) {
@@ -24,6 +77,7 @@ class BonusStoreDto {
     }
 
     final uuids = <String>[];
+    final details = <BonusStoreOfferDto>[];
     for (final entry in rawOffers) {
       if (entry is! Map<String, dynamic>) {
         continue;
@@ -33,28 +87,28 @@ class BonusStoreDto {
         continue;
       }
 
-      String? itemId;
-      final rewards = offer['Rewards'];
-      if (rewards is List && rewards.isNotEmpty) {
-        final firstReward = rewards.first;
-        if (firstReward is Map<String, dynamic>) {
-          final candidate = firstReward['ItemID'];
-          if (candidate is String && candidate.trim().isNotEmpty) {
-            itemId = candidate.trim();
-          }
-        }
-      }
-
+      final itemId = _extractOfferItemUuid(offer);
       if (itemId == null) {
-        final fallbackOfferId = offer['OfferID'];
-        if (fallbackOfferId is String && fallbackOfferId.trim().isNotEmpty) {
-          itemId = fallbackOfferId.trim();
-        }
+        continue;
       }
 
-      if (itemId != null) {
-        uuids.add(itemId);
-      }
+      final priceVp = _extractVpCost(offer['Cost']);
+      final discountedPriceVp = _extractVpCost(entry['DiscountCosts']);
+      final rawDiscount = entry['DiscountPercent'];
+      final discountPercent = rawDiscount is num ? rawDiscount.toInt() : null;
+
+      uuids.add(itemId);
+      details.add(
+        BonusStoreOfferDto(
+          uuid: itemId,
+          priceVp: priceVp,
+          discountedPriceVp: discountedPriceVp,
+          discountPercent:
+              discountPercent != null && discountPercent > 0
+                  ? discountPercent
+                  : null,
+        ),
+      );
     }
 
     if (uuids.isEmpty) {
@@ -66,6 +120,7 @@ class BonusStoreDto {
 
     return BonusStoreDto(
       offerUuids: List<String>.unmodifiable(uuids),
+      offerDetails: List<BonusStoreOfferDto>.unmodifiable(details),
       remainingDurationInSeconds: remainingSeconds < 0 ? 0 : remainingSeconds,
     );
   }
@@ -75,10 +130,12 @@ class StorefrontDto {
   const StorefrontDto({
     required this.dailyOfferUuids,
     required this.dailyRemainingDurationInSeconds,
+    this.dailyOfferPricesVp = const <String, int>{},
     this.bonusStore,
   });
 
   final List<String> dailyOfferUuids;
+  final Map<String, int> dailyOfferPricesVp;
   final int dailyRemainingDurationInSeconds;
   final BonusStoreDto? bonusStore;
 
@@ -99,6 +156,21 @@ class StorefrontDto {
         .where((id) => id.isNotEmpty)
         .toList(growable: false);
 
+    final dailyPrices = <String, int>{};
+    final rawStoreOffers = skinsPanel['SingleItemStoreOffers'];
+    if (rawStoreOffers is List) {
+      for (final rawOffer in rawStoreOffers) {
+        if (rawOffer is! Map<String, dynamic>) {
+          continue;
+        }
+        final itemId = _extractOfferItemUuid(rawOffer);
+        final cost = _extractVpCost(rawOffer['Cost']);
+        if (itemId != null && cost != null) {
+          dailyPrices[itemId.toLowerCase()] = cost;
+        }
+      }
+    }
+
     final rawRemaining =
         skinsPanel['SingleItemOffersRemainingDurationInSeconds'];
     if (rawRemaining is! num) {
@@ -112,6 +184,7 @@ class StorefrontDto {
 
     return StorefrontDto(
       dailyOfferUuids: List<String>.unmodifiable(dailyUuids),
+      dailyOfferPricesVp: Map<String, int>.unmodifiable(dailyPrices),
       dailyRemainingDurationInSeconds:
           remainingSeconds < 0 ? 0 : remainingSeconds,
       bonusStore: bonusStore,

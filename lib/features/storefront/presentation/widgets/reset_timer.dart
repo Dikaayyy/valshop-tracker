@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../../../core/theme/valorant_theme.dart';
+
 class ResetTimer extends StatefulWidget {
   const ResetTimer({
     required this.fetchedAt,
@@ -93,29 +95,40 @@ class _ResetTimerState extends State<ResetTimer> {
   @override
   Widget build(BuildContext context) {
     final isExpired = _remaining == Duration.zero;
-    final colorScheme = Theme.of(context).colorScheme;
 
-    return Row(
-      children: [
-        Icon(
-          isExpired ? Icons.refresh : Icons.schedule,
-          size: 16,
-          color: isExpired ? colorScheme.primary : colorScheme.onSurfaceVariant,
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: isExpired ? ValorantColors.redSurface : ValorantColors.voidBg,
+        border: Border.all(
+          color: isExpired ? ValorantColors.red : ValorantColors.redHairline,
         ),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(
-            isExpired
-                ? 'Toko sudah reset — ketuk Refresh untuk memperbarui'
-                : _formatDuration(_remaining),
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: isExpired
-                      ? colorScheme.primary
-                      : colorScheme.onSurfaceVariant,
-                ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            color: ValorantColors.red,
           ),
-        ),
-      ],
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              isExpired
+                  ? 'Toko sudah reset — ketuk Refresh untuk memperbarui'
+                  : _formatDuration(_remaining),
+              style: TextStyle(
+                color: isExpired ? ValorantColors.red : ValorantColors.bone,
+                fontFamily: 'monospace',
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.5,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
