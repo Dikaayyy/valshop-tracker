@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/error/failures.dart';
@@ -30,8 +29,6 @@ final riotStoreRemoteDataSourceProvider = Provider<RiotStoreRemoteDataSource>((
 final valorantApiDataSourceProvider = Provider<ValorantApiDataSource>((ref) {
   return ValorantApiDataSource(dio: ref.watch(valorantApiDioProvider));
 });
-
-final debugDummyNightMarketProvider = Provider<bool>((ref) => false);
 
 final storefrontRepositoryProvider = Provider<StorefrontRepository>((ref) {
   return StorefrontRepositoryImpl(
@@ -124,17 +121,6 @@ class StorefrontController extends AsyncNotifier<Storefront> {
       if (!_canEmit(requestId)) {
         throw const RequestCancelledFailure();
       }
-      if (kDebugMode &&
-          ref.read(debugDummyNightMarketProvider) &&
-          result.nightMarket == null) {
-        return Storefront(
-          dailyOffers: result.dailyOffers,
-          dailyRemainingDurationInSeconds:
-              result.dailyRemainingDurationInSeconds,
-          fetchedAt: result.fetchedAt,
-          nightMarket: _buildDebugDummyNightMarket(result.dailyOffers),
-        );
-      }
       return result;
     } on SessionExpiredFailure {
       if (_canEmit(requestId)) {
@@ -151,90 +137,3 @@ final storefrontControllerProvider =
     AsyncNotifierProvider.autoDispose<StorefrontController, Storefront>(
       StorefrontController.new,
     );
-
-NightMarket _buildDebugDummyNightMarket(List<StoreSkinItem> dailyOffers) {
-  String? iconAt(int index) => dailyOffers.isEmpty
-      ? null
-      : dailyOffers[index % dailyOffers.length].displayIcon;
-
-  return NightMarket(
-    remainingDurationInSeconds: 6 * 86400 + 5 * 3600 + 42 * 60 + 19,
-    offers: <StoreSkinItem>[
-      StoreSkinItem(
-        uuid: 'dummy-nm-1',
-        displayName: 'Prime Vandal (Dummy)',
-        displayIcon: iconAt(0),
-        priceVp: 1775,
-        discountedPriceVp: 1154,
-        discountPercent: 35,
-        tier: const SkinTierInfo(
-          displayName: 'Premium Edition',
-          highlightColorHex: '#D1548D',
-        ),
-        isSeen: false,
-      ),
-      StoreSkinItem(
-        uuid: 'dummy-nm-2',
-        displayName: 'Reaver Operator (Dummy)',
-        displayIcon: iconAt(1),
-        priceVp: 1775,
-        discountedPriceVp: 1065,
-        discountPercent: 40,
-        tier: const SkinTierInfo(
-          displayName: 'Exclusive Edition',
-          highlightColorHex: '#F5955B',
-        ),
-        isSeen: false,
-      ),
-      StoreSkinItem(
-        uuid: 'dummy-nm-3',
-        displayName: 'Smite Knife Tanpa Harga (Dummy)',
-        displayIcon: iconAt(2),
-        tier: const SkinTierInfo(
-          displayName: 'Deluxe Edition',
-          highlightColorHex: '#009587',
-        ),
-        isSeen: false,
-      ),
-      StoreSkinItem(
-        uuid: 'dummy-nm-4',
-        displayName: 'Oni Phantom (Dummy)',
-        displayIcon: iconAt(3),
-        priceVp: 1775,
-        discountedPriceVp: 994,
-        discountPercent: 44,
-        tier: const SkinTierInfo(
-          displayName: 'Premium Edition',
-          highlightColorHex: '#D1548D',
-        ),
-        isSeen: false,
-      ),
-      StoreSkinItem(
-        uuid: 'dummy-nm-5',
-        displayName: 'Ion Sheriff (Dummy)',
-        displayIcon: iconAt(0),
-        priceVp: 1775,
-        discountedPriceVp: 1243,
-        discountPercent: 30,
-        tier: const SkinTierInfo(
-          displayName: 'Select Edition',
-          highlightColorHex: '#5A9FE2',
-        ),
-        isSeen: false,
-      ),
-      StoreSkinItem(
-        uuid: 'dummy-nm-6',
-        displayName: 'Forsaken Classic (Dummy)',
-        displayIcon: iconAt(1),
-        priceVp: 1775,
-        discountedPriceVp: 905,
-        discountPercent: 49,
-        tier: const SkinTierInfo(
-          displayName: 'Premium Edition',
-          highlightColorHex: '#D1548D',
-        ),
-        isSeen: false,
-      ),
-    ],
-  );
-}
