@@ -18,7 +18,7 @@ class StorefrontPage extends ConsumerStatefulWidget {
 }
 
 class _StorefrontPageState extends ConsumerState<StorefrontPage> {
-  bool _revealAllNightMarket = false;
+  final Set<String> _revealedNightMarketIds = <String>{};
 
   Future<void> _confirmAndLogout() async {
     final confirmed = await showDialog<bool>(
@@ -31,17 +31,10 @@ class _StorefrontPageState extends ConsumerState<StorefrontPage> {
     }
   }
 
-  Future<void> _confirmRevealAllNightMarket() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      barrierColor: const Color(0xC9060A0E),
-      builder: (_) => const _RevealNightMarketConfirmDialog(),
-    );
-    if (confirmed == true && mounted) {
-      setState(() {
-        _revealAllNightMarket = true;
-      });
-    }
+  void _revealNightMarketCard(String uuid) {
+    setState(() {
+      _revealedNightMarketIds.add(uuid);
+    });
   }
 
   @override
@@ -113,8 +106,8 @@ class _StorefrontPageState extends ConsumerState<StorefrontPage> {
         ),
         data: (storefront) => _StorefrontContent(
           storefront: storefront,
-          revealAllNightMarket: _revealAllNightMarket,
-          onRevealAllNightMarket: _confirmRevealAllNightMarket,
+          revealedNightMarketIds: _revealedNightMarketIds,
+          onRevealNightMarketCard: _revealNightMarketCard,
           onRefresh: () =>
               ref.read(storefrontControllerProvider.notifier).refresh(),
         ),
@@ -126,22 +119,19 @@ class _StorefrontPageState extends ConsumerState<StorefrontPage> {
 class _StorefrontContent extends StatelessWidget {
   const _StorefrontContent({
     required this.storefront,
-    required this.revealAllNightMarket,
-    required this.onRevealAllNightMarket,
+    required this.revealedNightMarketIds,
+    required this.onRevealNightMarketCard,
     required this.onRefresh,
   });
 
   final Storefront storefront;
-  final bool revealAllNightMarket;
-  final VoidCallback onRevealAllNightMarket;
+  final Set<String> revealedNightMarketIds;
+  final ValueChanged<String> onRevealNightMarketCard;
   final Future<void> Function() onRefresh;
 
   @override
   Widget build(BuildContext context) {
     final nightMarket = storefront.nightMarket;
-    final hasHiddenNightMarket = nightMarket != null &&
-        !revealAllNightMarket &&
-        nightMarket.offers.any((offer) => !offer.isSeen);
 
     return RefreshIndicator(
       color: ValorantColors.red,
@@ -182,29 +172,6 @@ class _StorefrontContent extends StatelessWidget {
                       nightMarket.remainingDurationInSeconds,
                 ),
               ),
-              if (hasHiddenNightMarket) ...[
-                const SizedBox(height: 12),
-                SizedBox(
-                  height: 40,
-                  child: OutlinedButton.icon(
-                    onPressed: onRevealAllNightMarket,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: ValorantColors.bone,
-                      side: const BorderSide(color: ValorantColors.hairlineStrong),
-                      shape: const RoundedRectangleBorder(),
-                    ),
-                    icon: const Icon(Icons.visibility_outlined, size: 16),
-                    label: const Text(
-                      'Tampilkan semua',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.8,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
               const SizedBox(height: 14),
               GridView.builder(
                 shrinkWrap: true,
@@ -216,11 +183,15 @@ class _StorefrontContent extends StatelessWidget {
                   mainAxisSpacing: 10,
                   childAspectRatio: 0.78,
                 ),
-                itemBuilder: (context, index) => NightMarketCard(
-                  item: nightMarket.offers[index],
-                  slotNumber: index + 1,
-                  forceReveal: revealAllNightMarket,
-                ),
+                itemBuilder: (context, index) {
+                  final offer = nightMarket.offers[index];
+                  return NightMarketCard(
+                    item: offer,
+                    slotNumber: index + 1,
+                    forceReveal: revealedNightMarketIds.contains(offer.uuid),
+                    onTapClosed: () => onRevealNightMarketCard(offer.uuid),
+                  );
+                },
               ),
             ],
           ],
@@ -749,152 +720,6 @@ class _LogoutConfirmDialog extends StatelessWidget {
                         Expanded(
                           child: ValorantButton(
                             label: 'LOGOUT',
-                            onPressed: () => Navigator.of(context).pop(true),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              Positioned(
-                left: 0,
-                top: 0,
-                child: Container(
-                  width: 72,
-                  height: 3,
-                  color: ValorantColors.red,
-                ),
-              ),
-              const Positioned(
-                right: 8,
-                top: 8,
-                child: CornerTick(size: 12, color: ValorantColors.red),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          const Text(
-            'TAP OUTSIDE TO CANCEL',
-            style: TextStyle(
-              color: ValorantColors.muted,
-              fontFamily: 'monospace',
-              fontSize: 10,
-              letterSpacing: 1.2,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _RevealNightMarketConfirmDialog extends StatelessWidget {
-  const _RevealNightMarketConfirmDialog();
-
-  @override
-  Widget build(BuildContext context) {
-    return Dialog(
-      backgroundColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 24),
-      shape: const RoundedRectangleBorder(),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Stack(
-            children: [
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(24),
-                decoration: BoxDecoration(
-                  color: ValorantColors.navy,
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.18),
-                  ),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 48,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        color: ValorantColors.surface,
-                        border: Border.all(color: ValorantColors.redHairline),
-                      ),
-                      child: const Icon(
-                        Icons.visibility_outlined,
-                        size: 20,
-                        color: ValorantColors.red,
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    const Text(
-                      '// REVEAL_NIGHT_MARKET',
-                      style: TextStyle(
-                        color: ValorantColors.red,
-                        fontFamily: 'monospace',
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 2,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    const Text(
-                      'TAMPILKAN SEMUA?',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: ValorantColors.bone,
-                        fontSize: 22,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 1.4,
-                        height: 1.1,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    const Text(
-                      'Kartu Night Market yang belum dibuka akan ditampilkan hanya di aplikasi ini sampai aplikasi ditutup. Status di dalam game tidak diubah.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: ValorantColors.muted,
-                        fontSize: 13,
-                        height: 1.5,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Container(height: 1, color: ValorantColors.hairline),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Material(
-                            color: ValorantColors.surface,
-                            shape: const RoundedRectangleBorder(
-                              side: BorderSide(color: Color(0x38FFFFFF)),
-                            ),
-                            child: InkWell(
-                              onTap: () => Navigator.of(context).pop(false),
-                              child: const SizedBox(
-                                height: 48,
-                                child: Center(
-                                  child: Text(
-                                    'BATAL',
-                                    style: TextStyle(
-                                      color: ValorantColors.bone,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: 2,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: ValorantButton(
-                            label: 'TAMPILKAN',
                             onPressed: () => Navigator.of(context).pop(true),
                           ),
                         ),

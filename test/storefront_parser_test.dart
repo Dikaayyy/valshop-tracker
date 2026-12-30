@@ -1053,7 +1053,7 @@ void main() {
     );
 
     testWidgets(
-      'Night Market closed cards hide skin info until Tampilkan semua is confirmed locally without network requests',
+      'Night Market closed cards reveal individually on tap locally without network requests',
       (tester) async {
         tester.view.physicalSize = const Size(360, 640);
         tester.view.devicePixelRatio = 1.0;
@@ -1129,8 +1129,9 @@ void main() {
 
         expect(fetchCount, 1);
 
-        // Daily Store unaffected.
+        // Daily Store unaffected; no "Tampilkan semua" button.
         expect(find.text('Prime Vandal'), findsOneWidget);
+        expect(find.text('Tampilkan semua'), findsNothing);
 
         // Seen card displays normally.
         expect(find.text('Visible Oni Phantom'), findsOneWidget);
@@ -1138,7 +1139,7 @@ void main() {
         expect(find.text('-30%'), findsOneWidget);
 
         // Unseen cards are closed: hide name, price, discount, and image.
-        expect(find.text('Belum dibuka di game'), findsNWidgets(2));
+        expect(find.bySemanticsLabel('Belum dibuka di game'), findsNWidgets(2));
         expect(find.text('Hidden Reaver Vandal'), findsNothing);
         expect(find.text('Hidden Ion Operator'), findsNothing);
         expect(find.text('994'), findsNothing);
@@ -1147,85 +1148,33 @@ void main() {
         expect(find.text('-40%'), findsNothing);
         expect(find.byType(Image), findsNothing);
 
-        // Tampilkan semua button is visible; tapping opens confirmation dialog.
-        expect(find.text('Tampilkan semua'), findsOneWidget);
-        await tester.ensureVisible(find.text('Tampilkan semua'));
-        await tester.tap(find.text('Tampilkan semua'));
+        // Tap first closed card -> only that card opens; second stays closed; 0 network requests.
+        await tester.ensureVisible(
+          find.bySemanticsLabel('Belum dibuka di game').first,
+        );
+        await tester.tap(find.bySemanticsLabel('Belum dibuka di game').first);
         await tester.pumpAndSettle();
 
-        expect(find.text('TAMPILKAN SEMUA?'), findsOneWidget);
-        expect(find.text('BATAL'), findsOneWidget);
-        expect(find.text('TAMPILKAN'), findsOneWidget);
-
-        // Cancel keeps cards hidden and sends 0 requests.
-        await tester.tap(find.text('BATAL'));
-        await tester.pumpAndSettle();
-        expect(find.text('Belum dibuka di game'), findsNWidgets(2));
-        expect(find.text('Hidden Reaver Vandal'), findsNothing);
-        expect(fetchCount, 1);
-
-        // Confirm reveals all cards locally without sending any request.
-        await tester.tap(find.text('Tampilkan semua'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('TAMPILKAN'));
-        await tester.pumpAndSettle();
-
-        expect(find.text('Belum dibuka di game'), findsNothing);
-        expect(find.text('Tampilkan semua'), findsNothing);
         expect(find.text('Hidden Reaver Vandal'), findsOneWidget);
-        expect(find.text('Hidden Ion Operator'), findsOneWidget);
         expect(find.text('994'), findsOneWidget);
         expect(find.text('-44%'), findsOneWidget);
+        expect(find.bySemanticsLabel('Belum dibuka di game'), findsOneWidget);
+        expect(find.text('Hidden Ion Operator'), findsNothing);
+        expect(fetchCount, 1);
+
+        // Tap remaining closed card -> opens locally; 0 network requests.
+        await tester.ensureVisible(
+          find.bySemanticsLabel('Belum dibuka di game'),
+        );
+        await tester.tap(find.bySemanticsLabel('Belum dibuka di game'));
+        await tester.pumpAndSettle();
+
+        expect(find.bySemanticsLabel('Belum dibuka di game'), findsNothing);
+        expect(find.text('Hidden Ion Operator'), findsOneWidget);
         expect(find.text('1,065'), findsOneWidget);
         expect(find.text('-40%'), findsOneWidget);
         expect(fetchCount, 1);
         expect(tester.takeException(), isNull);
-      },
-    );
-
-    testWidgets(
-      'hides Tampilkan semua button when all Night Market cards are already IsSeen true',
-      (tester) async {
-        final storage = _InMemorySecureTokenStorage();
-        await storage.writeAccessToken('DUMMY_TOKEN');
-
-        final fakeStorefront = Storefront(
-          dailyOffers: const <StoreSkinItem>[
-            StoreSkinItem(uuid: 'd1', displayName: 'Prime Vandal'),
-          ],
-          dailyRemainingDurationInSeconds: 3600,
-          fetchedAt: DateTime.now(),
-          nightMarket: const NightMarket(
-            offers: <StoreSkinItem>[
-              StoreSkinItem(
-                uuid: 'n1',
-                displayName: 'Visible Oni Phantom',
-                isSeen: true,
-              ),
-            ],
-            remainingDurationInSeconds: 86400,
-          ),
-        );
-
-        await tester.pumpWidget(
-          ProviderScope(
-            retry: (_, _) => null,
-            overrides: [
-              secureTokenStorageProvider.overrideWithValue(storage),
-              storefrontRepositoryProvider.overrideWithValue(
-                _FakeStorefrontRepository(() async => fakeStorefront),
-              ),
-            ],
-            child: const MaterialApp(home: AuthGate()),
-          ),
-        );
-
-        await tester.pump();
-        await tester.pump();
-
-        expect(find.text('Visible Oni Phantom'), findsOneWidget);
-        expect(find.text('Belum dibuka di game'), findsNothing);
-        expect(find.text('Tampilkan semua'), findsNothing);
       },
     );
   });

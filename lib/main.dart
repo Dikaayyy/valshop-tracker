@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -5,11 +6,15 @@ import 'core/theme/valorant_theme.dart';
 import 'features/auth/presentation/auth_providers.dart';
 import 'features/auth/presentation/login_webview_page.dart';
 import 'features/storefront/presentation/storefront_page.dart';
+import 'features/storefront/presentation/storefront_providers.dart';
 
 void main() {
   runApp(
     ProviderScope(
       retry: (_, _) => null,
+      overrides: [
+        if (kDebugMode) debugDummyNightMarketProvider.overrideWithValue(true),
+      ],
       child: const ValshopTrackerApp(),
     ),
   );
